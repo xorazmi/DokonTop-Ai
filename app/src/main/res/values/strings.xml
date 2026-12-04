@@ -1,0 +1,12 @@
+<resources>
+    <string name="app_name">DokonTop</string>
+    <string name="tagline_mission">Oilangiz sog\'lig\'i va sifatli mahsulotlar nazorati</string>
+    <string name="nav_home">Asosiy</string>
+    <string name="nav_map">Xarita</string>
+    <string name="nav_scanner">Skaner</string>
+    <string name="nav_cart">Savat</string>
+    <string name="nav_profile">Profil</string>
+    <string name="nav_b2b_alerts">Ogohlantirishlar</string>
+    <string name="nav_b2b_store">Do\'konim</string>
+    <string name="nav_b2b_promos">Aksiyalar</string>
+</resources>

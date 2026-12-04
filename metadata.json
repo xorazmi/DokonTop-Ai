@@ -1,0 +1,6 @@
+{
+  "name": "DokonTop",
+  "description": "O'zbekiston do'konlarida mahsulot sifati, yaroqlilik muddati va aqlli narx nazorati platformasi.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

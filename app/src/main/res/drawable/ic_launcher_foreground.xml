@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Crisp white shield silhouette centered within 66dp safe zone -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M54,24 L76,32.5 V52.5 C76,66.2 66.5,78.4 54,83.5 C41.5,78.4 32,66.2 32,52.5 V32.5 L54,24 Z" />
+    <!-- Brand Rose checkmark cutout inside shield -->
+    <path
+        android:fillColor="#FFE11D48"
+        android:pathData="M49.8,63.2 L41.2,54.6 L44.9,50.9 L49.8,55.8 L63.3,42.3 L67.0,46.0 L49.8,63.2 Z" />
+</vector>

@@ -1,0 +1,725 @@
+package uz.dokontop.app.ui.screens
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.EmojiEvents
+import androidx.compose.material.icons.rounded.LocalOffer
+import androidx.compose.material.icons.rounded.ReportProblem
+import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.ThumbDown
+import androidx.compose.material.icons.rounded.ThumbUp
+import androidx.compose.material.icons.rounded.Warning
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import uz.dokontop.app.data.AlertStatus
+import uz.dokontop.app.data.PricePerception
+import uz.dokontop.app.data.Product
+import uz.dokontop.app.data.QualityAlert
+import uz.dokontop.app.data.StoreComputedMetrics
+import uz.dokontop.app.data.StorePromotion
+import uz.dokontop.app.ui.components.CrispCard
+import uz.dokontop.app.ui.components.ProductThumbnail
+import uz.dokontop.app.ui.components.ProofPhotoCard
+import uz.dokontop.app.ui.components.StatusPill
+import uz.dokontop.app.ui.theme.DokonColors
+import uz.dokontop.app.ui.theme.formatDistance
+import uz.dokontop.app.ui.theme.formatRating
+import uz.dokontop.app.ui.theme.formatSom
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun StoreProfileScreen(
+    metric: StoreComputedMetrics,
+    storeAlerts: List<QualityAlert>,
+    promotions: List<StorePromotion>,
+    products: List<Product>,
+    onBack: () -> Unit,
+    onRateStore: (qualityPositive: Boolean, price: PricePerception) -> Unit,
+    onReportIssue: () -> Unit,
+    onOpenProduct: (String) -> Unit
+) {
+    BackHandler(onBack = onBack)
+
+    var showRatingSheet by remember { mutableStateOf(false) }
+
+    // CRITICAL 24-HOUR PRIVATE WARNING RULE: Never show PRIVATE_24H alerts publicly on Store Profile!
+    val publicFeedAlerts = remember(storeAlerts) {
+        storeAlerts.filter { it.status != AlertStatus.PRIVATE_24H }
+    }
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(DokonColors.CanvasBackground)
+            .statusBarsPadding()
+            .navigationBarsPadding(),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        // Top Header
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(
+                    onClick = onBack,
+                    modifier = Modifier.testTag("store_profile_back")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = "Orqaga",
+                        tint = DokonColors.TextPrimary
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = metric.store.fullTitle,
+                        style = MaterialTheme.typography.titleLarge,
+                        color = DokonColors.TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "${metric.store.district} · ${formatDistance(metric.distanceMeters)}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = DokonColors.TextSecondary
+                    )
+                }
+            }
+        }
+
+        // Nominations & Trust Hero Card (#18181B Jet Black)
+        item {
+            Surface(
+                shape = RoundedCornerShape(22.dp),
+                color = DokonColors.JetBlack,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(18.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (metric.nominations.isNotEmpty()) {
+                            metric.nominations.take(2).forEach { nom ->
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(DokonColors.QualityGreenSoft)
+                                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.EmojiEvents,
+                                        contentDescription = null,
+                                        tint = DokonColors.QualityGreenDark,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = nom.titleUz,
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                        color = DokonColors.QualityGreenDark,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        } else {
+                            StatusPill(
+                                text = "Nazorat ostida",
+                                backgroundColor = Color.White.copy(alpha = 0.14f),
+                                contentColor = Color.White
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(14.dp))
+
+                    // Dual Ratings inside Hero
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(Color.White.copy(alpha = 0.10f))
+                                .padding(12.dp)
+                        ) {
+                            Text(
+                                text = "Sifat reytingi",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White.copy(alpha = 0.72f)
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = formatRating(metric.effectiveQualityRating),
+                                    style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.ExtraBold),
+                                    color = Color.White
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Icon(
+                                    imageVector = Icons.Rounded.Star,
+                                    contentDescription = null,
+                                    tint = DokonColors.SoftCoral,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            Text(
+                                text = "${metric.store.qualityVotesCount} ta baho",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White.copy(alpha = 0.65f)
+                            )
+                        }
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(Color.White.copy(alpha = 0.10f))
+                                .padding(12.dp)
+                        ) {
+                            Text(
+                                text = "Hamyonboplik",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White.copy(alpha = 0.72f)
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = formatRating(metric.effectivePriceRating),
+                                    style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.ExtraBold),
+                                    color = Color.White
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Icon(
+                                    imageVector = Icons.Rounded.Star,
+                                    contentDescription = null,
+                                    tint = DokonColors.SoftCoral,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            Text(
+                                text = "Savat: ${formatSom(metric.cartTotalUzs)}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = DokonColors.SoftCoral,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Rounded.Shield,
+                            contentDescription = null,
+                            tint = DokonColors.QualityGreen,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Tezkor nazorat: ${metric.store.fastControlCount} ta ogohlantirish 24 soatda hal qilingan",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White.copy(alpha = 0.85f)
+                        )
+                    }
+                }
+            }
+        }
+
+        // Action Buttons Row: Rate + Report
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Button(
+                    onClick = { showRatingSheet = true },
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = DokonColors.BrandRose,
+                        contentColor = Color.White
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("store_rate_button")
+                ) {
+                    Text(
+                        text = "Baholash (+5)",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
+                        maxLines = 1
+                    )
+                }
+                OutlinedButton(
+                    onClick = onReportIssue,
+                    shape = CircleShape,
+                    border = BorderStroke(1.2.dp, DokonColors.JetBlack.copy(alpha = 0.35f)),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("store_report_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.ReportProblem,
+                        contentDescription = null,
+                        tint = DokonColors.JetBlack,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "Xabar berish",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                        color = DokonColors.JetBlack,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+
+        // Public Transparency Feed (Oldin -> Keyin proofs & Overdue alerts)
+        item {
+            Text(
+                text = "Shaffoflik va sifat nazorati tarixi",
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                color = DokonColors.TextPrimary
+            )
+        }
+
+        if (publicFeedAlerts.isEmpty()) {
+            item {
+                CrispCard(
+                    cornerRadius = 18.dp,
+                    containerColor = DokonColors.QualityGreenSoft,
+                    borderColor = DokonColors.QualityGreenBorder
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.CheckCircle,
+                            contentDescription = null,
+                            tint = DokonColors.QualityGreen,
+                            modifier = Modifier.size(24.dp)
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column {
+                            Text(
+                                text = "Ommaviy qoidabuzarliklar yo'q",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = DokonColors.QualityGreenDark
+                            )
+                            Text(
+                                text = "Oxirgi 30 kunda kechikkan muddati o'tgan tovar aniqlanmadi.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = DokonColors.QualityGreenDark
+                            )
+                        }
+                    }
+                }
+            }
+        } else {
+            items(publicFeedAlerts, key = { it.id }) { alert ->
+                PublicTransparencyAlertCard(alert = alert)
+            }
+        }
+
+        // Honest Store Promotions (if any)
+        if (promotions.isNotEmpty()) {
+            item {
+                Text(
+                    text = "Do'kondagi halol aksiyalar",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = DokonColors.TextPrimary
+                )
+            }
+            items(promotions, key = { it.id }) { promo ->
+                CrispCard(cornerRadius = 16.dp) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(DokonColors.SoftRoseTint),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.LocalOffer,
+                                contentDescription = null,
+                                tint = DokonColors.BrandRose
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = promo.title,
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = DokonColors.TextPrimary
+                            )
+                            Text(
+                                text = promo.subtitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = DokonColors.TextSecondary
+                            )
+                        }
+                        StatusPill(
+                            text = promo.discountTag,
+                            backgroundColor = DokonColors.SoftRoseTint,
+                            contentColor = DokonColors.BrandRose
+                        )
+                    }
+                }
+            }
+        }
+
+        // Top Products in this Store
+        item {
+            Text(
+                text = "Asosiy mahsulotlar narxi",
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                color = DokonColors.TextPrimary
+            )
+        }
+        items(products.take(5), key = { it.id }) { product ->
+            val storePrice = product.priceByStore[metric.store.id] ?: product.minPriceUzs
+            CrispCard(
+                cornerRadius = 16.dp,
+                onClick = { onOpenProduct(product.id) }
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    ProductThumbnail(visualType = product.visualType, size = 48.dp, cornerRadius = 12.dp)
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = product.name,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = DokonColors.TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = product.unitLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = DokonColors.TextSecondary
+                        )
+                    }
+                    Text(
+                        text = formatSom(storePrice),
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
+                        color = DokonColors.TextPrimary
+                    )
+                }
+            }
+        }
+    }
+
+    if (showRatingSheet) {
+        var qualityPositive by remember { mutableStateOf(true) }
+        var pricePerception by remember { mutableStateOf(PricePerception.ARZON) }
+
+        ModalBottomSheet(
+            onDismissRequest = { showRatingSheet = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = DokonColors.CardSurface
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Text(
+                    text = "${metric.store.fullTitle} ni baholang",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = DokonColors.TextPrimary
+                )
+                Text(
+                    text = "Halol baholar do'konlarga sifat reytingini tiklashga yordam beradi (7 kunda 1 marta).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = DokonColors.TextSecondary
+                )
+
+                Text(
+                    text = "Mahsulotlar sifati va tozaligi",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = DokonColors.TextPrimary
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Surface(
+                        onClick = { qualityPositive = true },
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (qualityPositive) DokonColors.QualityGreenSoft else DokonColors.SubtleSurface,
+                        border = BorderStroke(
+                            1.5.dp,
+                            if (qualityPositive) DokonColors.QualityGreen else DokonColors.CardBorder
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                    ) {
+                        Row(
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ThumbUp,
+                                contentDescription = null,
+                                tint = if (qualityPositive) DokonColors.QualityGreenDark else DokonColors.TextSecondary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Yaxshi / Toza",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (qualityPositive) DokonColors.QualityGreenDark else DokonColors.TextPrimary
+                            )
+                        }
+                    }
+                    Surface(
+                        onClick = { qualityPositive = false },
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (!qualityPositive) DokonColors.DangerRedSoft else DokonColors.SubtleSurface,
+                        border = BorderStroke(
+                            1.5.dp,
+                            if (!qualityPositive) DokonColors.DangerRed else DokonColors.CardBorder
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                    ) {
+                        Row(
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ThumbDown,
+                                contentDescription = null,
+                                tint = if (!qualityPositive) DokonColors.DangerRedDark else DokonColors.TextSecondary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Kamchilik bor",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (!qualityPositive) DokonColors.DangerRedDark else DokonColors.TextPrimary
+                            )
+                        }
+                    }
+                }
+
+                Text(
+                    text = "Narxlar darajasi",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = DokonColors.TextPrimary
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    PricePerception.entries.forEach { item ->
+                        val active = pricePerception == item
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(42.dp)
+                                .clip(CircleShape)
+                                .background(if (active) DokonColors.JetBlack else DokonColors.SubtleSurface)
+                                .clickable { pricePerception = item },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = item.labelUz,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (active) Color.White else DokonColors.TextPrimary
+                            )
+                        }
+                    }
+                }
+
+                Button(
+                    onClick = {
+                        onRateStore(qualityPositive, pricePerception)
+                        showRatingSheet = false
+                    },
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = DokonColors.BrandRose,
+                        contentColor = Color.White
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(50.dp)
+                ) {
+                    Text(
+                        text = "Bahoni yuborish (+5 ball)",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold)
+                    )
+                }
+                Spacer(modifier = Modifier.height(16.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun PublicTransparencyAlertCard(alert: QualityAlert) {
+    val isOverdue = alert.status == AlertStatus.PUBLIC_OVERDUE
+    CrispCard(
+        cornerRadius = 18.dp,
+        containerColor = if (isOverdue) DokonColors.DangerRedSoft else DokonColors.CardSurface,
+        borderColor = if (isOverdue) DokonColors.DangerRedBorder else DokonColors.CardBorder
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                if (isOverdue) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Rounded.Warning,
+                            contentDescription = null,
+                            tint = DokonColors.DangerRed,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Ommaviy ogohlantirish · -1.0 reyting",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                            color = DokonColors.DangerRedDark
+                        )
+                    }
+                } else {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Rounded.CheckCircle,
+                            contentDescription = null,
+                            tint = DokonColors.QualityGreen,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        val statusLabel = if (alert.status == AlertStatus.RESOLVED_IN_24H) {
+                            "Hal qilindi ✓ · 24 soatda (Reyting saqlandi)"
+                        } else {
+                            "Hal qilindi ✓ · Oldin → Keyin isbot bor"
+                        }
+                        Text(
+                            text = statusLabel,
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                            color = DokonColors.QualityGreenDark,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            Text(
+                text = alert.productName,
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                color = DokonColors.TextPrimary
+            )
+            Spacer(modifier = Modifier.height(3.dp))
+            Text(
+                text = alert.ownerExplanation ?: alert.note,
+                style = MaterialTheme.typography.bodySmall,
+                color = DokonColors.TextSecondary
+            )
+
+            if (!isOverdue) {
+                Spacer(modifier = Modifier.height(12.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    ProofPhotoCard(
+                        visualType = alert.visualType,
+                        label = "Oldin",
+                        isAfter = false
+                    )
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                        contentDescription = null,
+                        tint = DokonColors.QualityGreen,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    ProofPhotoCard(
+                        visualType = alert.visualType,
+                        label = "Keyin",
+                        isAfter = true
+                    )
+                }
+            }
+        }
+    }
+}
