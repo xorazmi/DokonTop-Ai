@@ -1,6 +1,7 @@
 package uz.dokontop.app.ui.components
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -30,6 +31,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -43,6 +47,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -408,3 +413,81 @@ fun StatusPill(
         )
     }
 }
+
+@Composable
+fun ExpandableText(
+    text: String,
+    modifier: Modifier = Modifier,
+    style: TextStyle = MaterialTheme.typography.bodySmall,
+    color: Color = DokonColors.TextSecondary,
+    collapsedMaxLines: Int = 2,
+    toggleColor: Color = DokonColors.BrandRose
+) {
+    var expanded by remember(text) { mutableStateOf(false) }
+    var isOverflowing by remember(text) { mutableStateOf(false) }
+
+    Column(
+        modifier = modifier.animateContentSize(animationSpec = tween(180))
+    ) {
+        Text(
+            text = text,
+            style = style,
+            color = color,
+            maxLines = if (expanded) Int.MAX_VALUE else collapsedMaxLines,
+            overflow = TextOverflow.Ellipsis,
+            onTextLayout = { result ->
+                if (!expanded) {
+                    isOverflowing = result.hasVisualOverflow
+                }
+            }
+        )
+        if (isOverflowing || expanded) {
+            Spacer(modifier = Modifier.height(3.dp))
+            Text(
+                text = if (expanded) "Yopish" else "Batafsil",
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                color = toggleColor,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable { expanded = !expanded }
+                    .padding(vertical = 2.dp, horizontal = 2.dp)
+            )
+        }
+    }
+}
+
+@Composable
+fun MinimalScanViewfinderIcon(
+    tint: Color = Color.White,
+    modifier: Modifier = Modifier.size(24.dp)
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val stroke = 2.3.dp.toPx()
+        val pad = stroke * 0.65f
+        val cornerLen = w * 0.27f
+
+        // Top-left bracket
+        drawLine(tint, Offset(pad, pad + cornerLen), Offset(pad, pad), stroke, StrokeCap.Round)
+        drawLine(tint, Offset(pad, pad), Offset(pad + cornerLen, pad), stroke, StrokeCap.Round)
+        // Top-right bracket
+        drawLine(tint, Offset(w - pad - cornerLen, pad), Offset(w - pad, pad), stroke, StrokeCap.Round)
+        drawLine(tint, Offset(w - pad, pad), Offset(w - pad, pad + cornerLen), stroke, StrokeCap.Round)
+        // Bottom-left bracket
+        drawLine(tint, Offset(pad, h - pad - cornerLen), Offset(pad, h - pad), stroke, StrokeCap.Round)
+        drawLine(tint, Offset(pad, h - pad), Offset(pad + cornerLen, h - pad), stroke, StrokeCap.Round)
+        // Bottom-right bracket
+        drawLine(tint, Offset(w - pad - cornerLen, h - pad), Offset(w - pad, h - pad), stroke, StrokeCap.Round)
+        drawLine(tint, Offset(w - pad, h - pad - cornerLen), Offset(w - pad, h - pad), stroke, StrokeCap.Round)
+        // Crisp center horizontal scan beam
+        drawLine(
+            color = tint,
+            start = Offset(w * 0.16f, h * 0.50f),
+            end = Offset(w * 0.84f, h * 0.50f),
+            strokeWidth = 2.1.dp.toPx(),
+            cap = StrokeCap.Round
+        )
+    }
+}
+

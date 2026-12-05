@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -96,109 +97,113 @@ fun SmartCartScreen(
 
     val sortedByCart = remember(storeMetrics) { storeMetrics.sortedBy { it.cartTotalUzs } }
     val bestStore = sortedByCart.firstOrNull()
-    val compareStore = sortedByCart.firstOrNull { it.store.name.contains("Korzinka", ignoreCase = true) }
-        ?: sortedByCart.lastOrNull()
+    val compareStore = sortedByCart.lastOrNull { it.store.id != bestStore?.store?.id }
     val savings = ((compareStore?.cartTotalUzs ?: 0) - (bestStore?.cartTotalUzs ?: 0)).coerceAtLeast(0)
 
     val stapleProducts = remember(uiState.products, uiState.favoriteProductIds) {
         uiState.products.sortedByDescending { it.id in uiState.favoriteProductIds }
     }
 
-    Box(
+    // Strict Column layout so the dark summary card ALWAYS sits cleanly ABOVE the bottom dock & Scanner FAB
+    Column(
         modifier = modifier
             .fillMaxSize()
             .background(DokonColors.CanvasBackground)
             .statusBarsPadding()
+            .navigationBarsPadding()
     ) {
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(
-                start = 16.dp,
-                end = 16.dp,
-                top = 4.dp,
-                bottom = if (selectedTab == 0) 295.dp else 120.dp
-            ),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+        // Fixed Top Header + Segmented Switch
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            item {
-                OfflineCacheStrip(
-                    lastUpdatedTime = uiState.lastCacheTime,
-                    prefix = "Offline kesh faol · Oxirgi yangilanish"
-                )
-            }
+            OfflineCacheStrip(
+                lastUpdatedTime = uiState.lastCacheTime,
+                prefix = "Offline kesh faol · Oxirgi yangilanish"
+            )
 
-            // Header + Oilam · Ulashish pill
-            item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "SAVAT VA SEVIMLILAR",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = 0.8.sp
+                        ),
+                        color = DokonColors.BrandRose
+                    )
+                    Text(
+                        text = "Aqlli savat",
+                        style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.ExtraBold),
+                        color = DokonColors.TextPrimary
+                    )
+                }
+                Surface(
+                    onClick = { showOilamSheet = true },
+                    shape = CircleShape,
+                    color = DokonColors.CardSurface,
+                    border = BorderStroke(1.dp, DokonColors.CardBorder),
+                    modifier = Modifier
+                        .height(44.dp)
+                        .testTag("oilam_share_button")
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "SAVAT VA SEVIMLILAR",
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontWeight = FontWeight.ExtraBold,
-                                letterSpacing = 0.8.sp
-                            ),
-                            color = DokonColors.BrandRose
-                        )
-                        Text(
-                            text = "Aqlli savat",
-                            style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.ExtraBold),
-                            color = DokonColors.TextPrimary
-                        )
-                    }
-                    Surface(
-                        onClick = { showOilamSheet = true },
-                        shape = CircleShape,
-                        color = DokonColors.CardSurface,
-                        border = BorderStroke(1.dp, DokonColors.CardBorder),
-                        modifier = Modifier
-                            .height(44.dp)
-                            .testTag("oilam_share_button")
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Group,
-                                contentDescription = null,
-                                tint = DokonColors.JetBlack,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = "Oilam · Ulashish",
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                color = DokonColors.TextPrimary,
-                                maxLines = 1
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Icon(
-                                imageVector = Icons.Rounded.Share,
-                                contentDescription = "Ulashish",
-                                tint = DokonColors.JetBlack,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
+                        Icon(
+                            imageVector = Icons.Rounded.Group,
+                            contentDescription = null,
+                            tint = DokonColors.JetBlack,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Oilam · Ulashish",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                            color = DokonColors.TextPrimary,
+                            maxLines = 1
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Icon(
+                            imageVector = Icons.Rounded.Share,
+                            contentDescription = "Ulashish",
+                            tint = DokonColors.JetBlack,
+                            modifier = Modifier.size(16.dp)
+                        )
                     }
                 }
             }
 
-            // Segmented Switch: Joriy savat | Doimiy sevimlilar
-            item {
-                SegmentedPillSwitch(
-                    firstLabel = "Joriy savat",
-                    secondLabel = "Doimiy sevimlilar",
-                    selectedIndex = selectedTab,
-                    onSelect = { selectedTab = it },
-                    firstTag = "cart_tab_current",
-                    secondTag = "cart_tab_favorites"
-                )
-            }
+            SegmentedPillSwitch(
+                firstLabel = "Joriy savat",
+                secondLabel = "Doimiy sevimlilar",
+                selectedIndex = selectedTab,
+                onSelect = { selectedTab = it },
+                firstTag = "cart_tab_current",
+                secondTag = "cart_tab_favorites"
+            )
+        }
 
+        // Scrollable Cart or Staples List
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f),
+            contentPadding = PaddingValues(
+                start = 16.dp,
+                end = 16.dp,
+                top = 2.dp,
+                bottom = if (selectedTab == 0) 12.dp else 116.dp
+            ),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
             if (selectedTab == 0) {
                 if (uiState.cartItems.isEmpty()) {
                     item {
@@ -250,7 +255,6 @@ fun SmartCartScreen(
                     }
                 }
             } else {
-                // Doimiy sevimlilar (10-12 weekly staples with 1-tap add)
                 items(stapleProducts, key = { it.id }) { product ->
                     val isFav = product.id in uiState.favoriteProductIds
                     val inCartQty = uiState.cartItems.firstOrNull { it.productId == product.id }?.quantity ?: 0
@@ -265,19 +269,18 @@ fun SmartCartScreen(
             }
         }
 
-        // Pinned Jet Black Summary Bento Card (#18181B) above Floating Dock
+        // Non-overlapping Jet Black Summary Card + Explicit Bottom Clearance Spacer above Floating Dock + Scanner FAB
         if (selectedTab == 0 && bestStore != null) {
             Surface(
-                shape = RoundedCornerShape(24.dp),
+                shape = RoundedCornerShape(22.dp),
                 color = DokonColors.JetBlack,
-                shadowElevation = 6.dp,
+                shadowElevation = 4.dp,
                 modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(start = 16.dp, end = 16.dp, bottom = 104.dp)
+                    .padding(horizontal = 16.dp, vertical = 6.dp)
                     .fillMaxWidth()
                     .testTag("cart_summary_bento")
             ) {
-                Column(modifier = Modifier.padding(18.dp)) {
+                Column(modifier = Modifier.padding(16.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -296,23 +299,25 @@ fun SmartCartScreen(
                             )
                         }
                     }
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(6.dp))
                     Text(
                         text = "${bestStore.store.name} · ${formatSom(bestStore.cartTotalUzs)}",
-                        style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.ExtraBold),
+                        style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold),
                         color = Color.White,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                     if (compareStore != null && compareStore.store.id != bestStore.store.id) {
-                        Spacer(modifier = Modifier.height(3.dp))
+                        Spacer(modifier = Modifier.height(2.dp))
                         Text(
                             text = "${compareStore.store.name}: ${formatSom(compareStore.cartTotalUzs)}",
                             style = MaterialTheme.typography.bodySmall,
-                            color = Color.White.copy(alpha = 0.72f)
+                            color = Color.White.copy(alpha = 0.72f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
-                    Spacer(modifier = Modifier.height(14.dp))
+                    Spacer(modifier = Modifier.height(12.dp))
                     Button(
                         onClick = onShowOnMapWithCart,
                         shape = CircleShape,
@@ -322,7 +327,7 @@ fun SmartCartScreen(
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(50.dp)
+                            .height(48.dp)
                             .testTag("show_cart_on_map_button")
                     ) {
                         Icon(
@@ -338,6 +343,8 @@ fun SmartCartScreen(
                     }
                 }
             }
+            // Guaranteed breathing room above the 64dp dock + 12dp protruding Scanner FAB + 10dp bottom margin
+            Spacer(modifier = Modifier.height(100.dp))
         }
     }
 
@@ -368,7 +375,6 @@ fun SmartCartScreen(
                     color = DokonColors.TextSecondary
                 )
 
-                // Member List
                 uiState.familyMembers.forEach { member ->
                     Row(
                         modifier = Modifier
@@ -416,7 +422,6 @@ fun SmartCartScreen(
                     }
                 }
 
-                // Quick add member row
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -451,7 +456,6 @@ fun SmartCartScreen(
                     }
                 }
 
-                // Native Android Share Intent (Telegram, WhatsApp, SMS)
                 Button(
                     onClick = {
                         val sendIntent = Intent(Intent.ACTION_SEND).apply {
@@ -501,7 +505,6 @@ private fun CartChecklistCard(
                 .padding(12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Crisp Jet Black / Emerald Checkbox
             Box(
                 modifier = Modifier
                     .size(28.dp)
@@ -544,7 +547,6 @@ private fun CartChecklistCard(
                     color = DokonColors.TextSecondary
                 )
                 Spacer(modifier = Modifier.height(8.dp))
-                // Quantity Stepper
                 Row(
                     modifier = Modifier
                         .clip(RoundedCornerShape(10.dp))

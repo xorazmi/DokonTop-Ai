@@ -59,6 +59,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -67,9 +68,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import uz.dokontop.app.data.DealReservation
 import uz.dokontop.app.data.DehqonMarketStat
 import uz.dokontop.app.data.DiscountStatus
 import uz.dokontop.app.data.DokonTopUiState
+import uz.dokontop.app.data.ExpiryDeal
 import uz.dokontop.app.data.PricePerception
 import uz.dokontop.app.data.Product
 import uz.dokontop.app.data.ProductCategory
@@ -79,13 +82,17 @@ import uz.dokontop.app.data.StoreComputedMetrics
 import uz.dokontop.app.data.TimeRange
 import uz.dokontop.app.ui.components.CrispCard
 import uz.dokontop.app.ui.components.DokonTopLogo
+import uz.dokontop.app.ui.components.ExpiryDealCarouselCard
 import uz.dokontop.app.ui.components.HeroBezierChart
 import uz.dokontop.app.ui.components.MiniSparkline
+import uz.dokontop.app.ui.components.MyReservationsModalSheet
 import uz.dokontop.app.ui.components.OfflineCacheStrip
 import uz.dokontop.app.ui.components.ProductThumbnail
 import uz.dokontop.app.ui.components.ProductVisualType
+import uz.dokontop.app.ui.components.ReserveExpiryDealSheet
 import uz.dokontop.app.ui.components.SegmentedPillSwitch
 import uz.dokontop.app.ui.components.StatusPill
+import uz.dokontop.app.ui.components.productPalette
 import uz.dokontop.app.ui.theme.DokonColors
 import uz.dokontop.app.ui.theme.formatDistance
 import uz.dokontop.app.ui.theme.formatRating
@@ -109,6 +116,8 @@ fun HomeScreen(
     onOpenTrends: () -> Unit,
     onOpenProduct: (String) -> Unit,
     onOpenStore: (String) -> Unit,
+    onOpenMapWithExpiryDeals: () -> Unit,
+    onReserveExpiryDeal: (dealId: String, quantity: Int) -> DealReservation?,
     modifier: Modifier = Modifier
 ) {
     var searchQuery by remember { mutableStateOf("") }
@@ -117,8 +126,20 @@ fun HomeScreen(
     var heroRange by remember { mutableStateOf(TimeRange.DAYS_7) }
     var showDistrictSheet by remember { mutableStateOf(false) }
     var showNotificationsSheet by remember { mutableStateOf(false) }
+    var reservingDeal by remember { mutableStateOf<ExpiryDeal?>(null) }
+    var showMyReservationsSheet by remember { mutableStateOf(false) }
 
     val storeById = remember(uiState.stores) { uiState.stores.associateBy { it.id } }
+    val distanceByStoreId = remember(storeMetrics) { storeMetrics.associate { it.store.id to it.distanceMeters } }
+    val activeExpiryDeals = remember(uiState.expiryDeals, selectedCategory) {
+        uiState.expiryDeals.filter { deal ->
+            deal.isActive && deal.remainingQty > 0 &&
+                (selectedCategory == ProductCategory.BARCHASI || deal.category == selectedCategory)
+        }
+    }
+    val activeReservations = remember(uiState.dealReservations) {
+        uiState.dealReservations.filter { !it.isCompleted }
+    }
 
     val filteredProducts = remember(uiState.products, searchQuery, selectedCategory) {
         uiState.products.filter { product ->
@@ -153,7 +174,7 @@ fun HomeScreen(
             .fillMaxSize()
             .background(DokonColors.CanvasBackground)
             .statusBarsPadding(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 120.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 124.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item {
@@ -402,6 +423,108 @@ fun HomeScreen(
                 }
             }
 
+            // Active Pickup Reservation Banner (subtle quick access if user has pending code)
+            if (searchQuery.isEmpty() && activeReservations.isNotEmpty()) {
+                item {
+                    val latest = activeReservations.first()
+                    Surface(
+                        onClick = { showMyReservationsSheet = true },
+                        shape = RoundedCornerShape(16.dp),
+                        color = DokonColors.JetBlack,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("home_active_reservation_banner")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                StatusPill(
+                                    text = latest.code,
+                                    backgroundColor = DokonColors.BrandRose,
+                                    contentColor = Color.White
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "Faol bandlov: ${latest.productName} (${latest.quantity} dona)",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Ko'rish →",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = DokonColors.SoftCoral,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Yaroqli chegirmalar (Expiry-Soon Deals) Carousel directly below Bento category tiles
+            if (searchQuery.isEmpty() && activeExpiryDeals.isNotEmpty()) {
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Yaroqli chegirmalar",
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                                    color = DokonColors.TextPrimary,
+                                    maxLines = 1
+                                )
+                                Spacer(modifier = Modifier.height(2.dp))
+                                StatusPill(
+                                    text = "2–5 kun bor · Isrofsiz",
+                                    backgroundColor = DokonColors.QualityGreenSoft,
+                                    contentColor = DokonColors.QualityGreenDark
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Surface(
+                                onClick = onOpenMapWithExpiryDeals,
+                                shape = CircleShape,
+                                color = DokonColors.SoftRoseTint,
+                                modifier = Modifier.testTag("home_expiry_deals_map_button")
+                            ) {
+                                Text(
+                                    text = "Xaritada →",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = DokonColors.BrandRose,
+                                    maxLines = 1,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
+
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            items(activeExpiryDeals, key = { it.id }) { deal ->
+                                ExpiryDealCarouselCard(
+                                    deal = deal,
+                                    distanceMeters = distanceByStoreId[deal.storeId],
+                                    onReserveClick = { reservingDeal = deal }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             // Nominated Top Stores Strip (Eng sifatli / Eng arzon / Xalq tanlovi)
             if (searchQuery.isEmpty() && nominatedStores.isNotEmpty()) {
                 item {
@@ -430,6 +553,7 @@ fun HomeScreen(
                                             Row(
                                                 verticalAlignment = Alignment.CenterVertically,
                                                 modifier = Modifier
+                                                    .weight(1f, fill = false)
                                                     .clip(CircleShape)
                                                     .background(DokonColors.QualityGreenSoft)
                                                     .padding(horizontal = 8.dp, vertical = 3.dp)
@@ -449,11 +573,13 @@ fun HomeScreen(
                                                     overflow = TextOverflow.Ellipsis
                                                 )
                                             }
+                                            Spacer(modifier = Modifier.width(6.dp))
                                             Text(
                                                 text = formatDistance(metric.distanceMeters),
-                                                style = MaterialTheme.typography.labelSmall,
+                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                                                 color = DokonColors.TextSecondary,
-                                                maxLines = 1
+                                                maxLines = 1,
+                                                softWrap = false
                                             )
                                         }
                                         Spacer(modifier = Modifier.height(8.dp))
@@ -463,6 +589,12 @@ fun HomeScreen(
                                             color = DokonColors.TextPrimary,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = metric.store.storeType,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = DokonColors.TextSecondary,
+                                            maxLines = 1
                                         )
                                         Spacer(modifier = Modifier.height(4.dp))
                                         Row(
@@ -676,6 +808,22 @@ fun HomeScreen(
             }
         }
     }
+
+    reservingDeal?.let { deal ->
+        val freshDeal = uiState.expiryDeals.firstOrNull { it.id == deal.id } ?: deal
+        ReserveExpiryDealSheet(
+            deal = freshDeal,
+            onDismiss = { reservingDeal = null },
+            onConfirmReserve = onReserveExpiryDeal
+        )
+    }
+
+    if (showMyReservationsSheet) {
+        MyReservationsModalSheet(
+            reservations = uiState.dealReservations,
+            onDismiss = { showMyReservationsSheet = false }
+        )
+    }
 }
 
 @Composable
@@ -684,22 +832,32 @@ private fun BentoCategoryTile(
     selected: Boolean,
     onClick: () -> Unit
 ) {
+    val palette = remember(item.visualType) {
+        item.visualType?.let { productPalette(it) }
+    }
+    val gradientColors = if (palette != null) {
+        listOf(Color.White, palette.gradientEnd.copy(alpha = 0.72f))
+    } else {
+        listOf(Color.White, DokonColors.SoftRoseTint)
+    }
+
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(16.dp),
-        color = DokonColors.CardSurface,
-        shadowElevation = if (selected) 2.dp else 1.dp,
+        shape = RoundedCornerShape(18.dp),
+        color = Color.Transparent,
+        shadowElevation = if (selected) 3.dp else 1.dp,
         border = BorderStroke(
-            width = if (selected) 1.5.dp else 1.dp,
-            color = if (selected) DokonColors.JetBlack else DokonColors.CardBorder
+            width = if (selected) 1.8.dp else 1.dp,
+            color = if (selected) DokonColors.JetBlack else (palette?.borderTint ?: DokonColors.SoftRoseBorder)
         ),
         modifier = Modifier
-            .size(width = 88.dp, height = 84.dp)
+            .size(width = 96.dp, height = 88.dp)
             .testTag("cat_${item.category.name.lowercase()}")
     ) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .background(Brush.linearGradient(gradientColors))
                 .padding(start = 10.dp, top = 8.dp, end = 6.dp, bottom = 6.dp)
         ) {
             Text(
@@ -716,7 +874,7 @@ private fun BentoCategoryTile(
             if (item.visualType != null) {
                 ProductThumbnail(
                     visualType = item.visualType,
-                    size = 44.dp,
+                    size = 46.dp,
                     cornerRadius = 10.dp,
                     transparentBackground = true,
                     modifier = Modifier.align(Alignment.BottomEnd)
@@ -725,9 +883,9 @@ private fun BentoCategoryTile(
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
-                        .size(38.dp)
-                        .clip(RoundedCornerShape(11.dp))
-                        .background(DokonColors.SoftRoseTint),
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(DokonColors.BrandRose.copy(alpha = 0.12f)),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
@@ -1202,29 +1360,42 @@ private fun ProductListCard(
                     color = DokonColors.JetBlack,
                     maxLines = 1
                 )
-                when (product.discountStatus) {
-                    DiscountStatus.REAL_DISCOUNT -> {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (product.hasActiveHonestPromo) {
                         StatusPill(
-                            text = "-${product.discountPercent}%",
-                            backgroundColor = DokonColors.QualityGreenSoft,
-                            contentColor = DokonColors.QualityGreenDark
+                            text = "Halol aksiya",
+                            backgroundColor = DokonColors.SoftRoseTint,
+                            contentColor = DokonColors.BrandRose,
+                            borderColor = DokonColors.SoftRoseBorder
                         )
                     }
-                    DiscountStatus.FAKE_DISCOUNT -> {
-                        StatusPill(
-                            text = "! Soxta chegirma",
-                            backgroundColor = DokonColors.DangerRedSoft,
-                            contentColor = DokonColors.DangerRedDark,
-                            borderColor = DokonColors.DangerRedBorder
-                        )
-                    }
-                    DiscountStatus.NORMAL -> {
-                        if (product.sizeVariants.any { it.isDecoy }) {
+                    when (product.discountStatus) {
+                        DiscountStatus.REAL_DISCOUNT -> {
                             StatusPill(
-                                text = "Hajm tahlili",
-                                backgroundColor = DokonColors.WarningAmberSoft,
-                                contentColor = DokonColors.WarningAmberDark
+                                text = "-${product.discountPercent}%",
+                                backgroundColor = DokonColors.QualityGreenSoft,
+                                contentColor = DokonColors.QualityGreenDark
                             )
+                        }
+                        DiscountStatus.FAKE_DISCOUNT -> {
+                            StatusPill(
+                                text = "! Soxta chegirma",
+                                backgroundColor = DokonColors.DangerRedSoft,
+                                contentColor = DokonColors.DangerRedDark,
+                                borderColor = DokonColors.DangerRedBorder
+                            )
+                        }
+                        DiscountStatus.NORMAL -> {
+                            if (!product.hasActiveHonestPromo && product.sizeVariants.any { it.isDecoy }) {
+                                StatusPill(
+                                    text = "Hajm tahlili",
+                                    backgroundColor = DokonColors.WarningAmberSoft,
+                                    contentColor = DokonColors.WarningAmberDark
+                                )
+                            }
                         }
                     }
                 }

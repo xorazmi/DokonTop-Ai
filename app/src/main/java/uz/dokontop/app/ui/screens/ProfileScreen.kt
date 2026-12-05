@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.ConfirmationNumber
 import androidx.compose.material.icons.outlined.Group
 import androidx.compose.material.icons.outlined.LocalOffer
 import androidx.compose.material.icons.outlined.NotificationsActive
@@ -56,6 +57,7 @@ import androidx.compose.ui.unit.dp
 import uz.dokontop.app.data.AlertStatus
 import uz.dokontop.app.data.DokonTopUiState
 import uz.dokontop.app.ui.components.CrispCard
+import uz.dokontop.app.ui.components.MyReservationsModalSheet
 import uz.dokontop.app.ui.components.OfflineCacheStrip
 import uz.dokontop.app.ui.components.PairedCategoryBarChart
 import uz.dokontop.app.ui.components.StatusPill
@@ -64,6 +66,7 @@ import uz.dokontop.app.ui.theme.formatCountdown
 import uz.dokontop.app.ui.theme.formatSom
 
 private enum class ProfileSheetType {
+    MY_RESERVATIONS,
     PRICE_ALERTS,
     MY_REPORTS,
     PARTNER_REWARDS,
@@ -254,6 +257,20 @@ fun ProfileScreen(
         item {
             CrispCard(cornerRadius = 20.dp) {
                 Column(modifier = Modifier.fillMaxWidth()) {
+                    val activeReservationsCount = uiState.dealReservations.count { !it.isCompleted }
+                    ProfileMenuRow(
+                        icon = Icons.Outlined.ConfirmationNumber,
+                        title = "Mening bandlovlarim (Yaroqli chegirma)",
+                        trailingText = if (activeReservationsCount > 0) "$activeReservationsCount faol" else "${uiState.dealReservations.size}",
+                        isBadgePill = activeReservationsCount > 0,
+                        isRosePill = activeReservationsCount > 0,
+                        onClick = { activeSheet = ProfileSheetType.MY_RESERVATIONS },
+                        testTag = "menu_my_reservations"
+                    )
+                    HorizontalDivider(
+                        color = DokonColors.CardBorder.copy(alpha = 0.7f),
+                        modifier = Modifier.padding(horizontal = 16.dp)
+                    )
                     ProfileMenuRow(
                         icon = Icons.Outlined.NotificationsActive,
                         title = "Kuzatilayotgan narxlar (Price Alert)",
@@ -369,7 +386,14 @@ fun ProfileScreen(
     }
 
     // Profile Interactive Sheets
-    activeSheet?.let { sheet ->
+    if (activeSheet == ProfileSheetType.MY_RESERVATIONS) {
+        MyReservationsModalSheet(
+            reservations = uiState.dealReservations,
+            onDismiss = { activeSheet = null }
+        )
+    }
+
+    activeSheet?.takeIf { it != ProfileSheetType.MY_RESERVATIONS }?.let { sheet ->
         ModalBottomSheet(
             onDismissRequest = { activeSheet = null },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -382,6 +406,7 @@ fun ProfileScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 when (sheet) {
+                    ProfileSheetType.MY_RESERVATIONS -> Unit
                     ProfileSheetType.PRICE_ALERTS -> {
                         Text(
                             text = "Kuzatilayotgan narxlar",
@@ -548,7 +573,8 @@ private fun ProfileMenuRow(
     trailingText: String,
     onClick: () -> Unit,
     testTag: String,
-    isBadgePill: Boolean = false
+    isBadgePill: Boolean = false,
+    isRosePill: Boolean = false
 ) {
     Row(
         modifier = Modifier
@@ -561,7 +587,7 @@ private fun ProfileMenuRow(
         Icon(
             imageVector = icon,
             contentDescription = null,
-            tint = DokonColors.JetBlack,
+            tint = if (isRosePill) DokonColors.BrandRose else DokonColors.JetBlack,
             modifier = Modifier.size(22.dp)
         )
         Spacer(modifier = Modifier.width(12.dp))
@@ -577,8 +603,8 @@ private fun ProfileMenuRow(
         if (isBadgePill) {
             StatusPill(
                 text = trailingText,
-                backgroundColor = DokonColors.SubtleSurface,
-                contentColor = DokonColors.TextSecondary
+                backgroundColor = if (isRosePill) DokonColors.SoftRoseTint else DokonColors.SubtleSurface,
+                contentColor = if (isRosePill) DokonColors.BrandRose else DokonColors.TextSecondary
             )
         } else {
             Text(

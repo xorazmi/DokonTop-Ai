@@ -15,6 +15,7 @@ import uz.dokontop.app.ui.theme.formatSom
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.roundToInt
@@ -27,6 +28,9 @@ class DokonTopViewModel(application: Application) : AndroidViewModel(application
 
     private val _uiState = MutableStateFlow(createInitialState())
     val uiState: StateFlow<DokonTopUiState> = _uiState.asStateFlow()
+
+    private var lastFetchedLat: Double? = null
+    private var lastFetchedLng: Double? = null
 
     init {
         loadCachedState()
@@ -43,6 +47,8 @@ class DokonTopViewModel(application: Application) : AndroidViewModel(application
             products = SampleData.initialProducts,
             alerts = SampleData.initialAlerts(now),
             promotions = SampleData.initialPromotions,
+            expiryDeals = SampleData.initialExpiryDeals,
+            dealReservations = SampleData.initialDealReservations(now),
             dehqonMarkets = SampleData.dehqonMarkets,
             cartItems = SampleData.initialCart,
             favoriteProductIds = SampleData.initialFavorites,
@@ -69,6 +75,8 @@ class DokonTopViewModel(application: Application) : AndroidViewModel(application
                     favoriteProductIds = cached.favoriteIds,
                     priceAlerts = cached.priceAlerts,
                     familyMembers = cached.familyMembers,
+                    expiryDeals = cached.expiryDeals ?: current.expiryDeals,
+                    dealReservations = cached.dealReservations ?: current.dealReservations,
                     monthlyExpense = current.monthlyExpense.copy(
                         totalSpentUzs = cached.totalSpentUzs,
                         totalSavedUzs = cached.totalSavedUzs
@@ -130,12 +138,11 @@ class DokonTopViewModel(application: Application) : AndroidViewModel(application
             val distance = haversineMeters(state.userLat, state.userLng, store.lat, store.lng)
 
             val cartTotal = if (checkedCart.isEmpty()) {
-                // Default reference basket of 5 core items
-                state.products.take(5).sumOf { it.priceByStore[store.id] ?: it.minPriceUzs }
+                state.products.take(5).sumOf { it.priceByStore[store.id] ?: it.avgPriceUzs }
             } else {
                 checkedCart.sumOf { item ->
                     val prod = productMap[item.productId]
-                    val unitPrice = prod?.priceByStore?.get(store.id) ?: prod?.minPriceUzs ?: 0
+                    val unitPrice = prod?.priceByStore?.get(store.id) ?: prod?.avgPriceUzs ?: 0
                     unitPrice * item.quantity
                 }
             }
@@ -159,7 +166,6 @@ class DokonTopViewModel(application: Application) : AndroidViewModel(application
             )
         }
 
-        // Compute dynamic 3 Nominations across all stores
         val bestQualityId = rawMetrics
             .filter { it.overdueAlertsCount == 0 }
             .maxByOrNull { it.effectiveQualityRating * 10 + it.store.fastControlCount * 0.1 }
@@ -191,10 +197,6 @@ class DokonTopViewModel(application: Application) : AndroidViewModel(application
         }.sortedBy { it.distanceMeters }
     }
 
-    fun getStoreMetrics(storeId: String, state: DokonTopUiState = _uiState.value): StoreComputedMetrics? {
-        return computeStoreMetrics(state).firstOrNull { it.store.id == storeId }
-    }
-
     fun getAreaCleanShelfPercent(state: DokonTopUiState = _uiState.value): Int {
         val totalStores = state.stores.size.coerceAtLeast(1)
         val storesWithOverdue = state.alerts
@@ -207,20 +209,201 @@ class DokonTopViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun getNeighborhoodBenchmarks(storeId: String, state: DokonTopUiState = _uiState.value): List<NeighborhoodBenchmark> {
-        return state.products.take(5).map { product ->
+        return state.products.take(8).map { product ->
             val storePrice = product.priceByStore[storeId] ?: product.avgPriceUzs
+            val cheapest = product.minPriceUzs
+            val diffFromCheapest = (storePrice - cheapest).coerceAtLeast(0)
+            val lostForItem = when {
+                diffFromCheapest <= 200 -> 0
+                diffFromCheapest <= 700 -> 2
+                diffFromCheapest <= 1_500 -> 4
+                diffFromCheapest <= 2_500 -> 6
+                else -> 8
+            }
             NeighborhoodBenchmark(
+                productId = product.id,
                 productName = "${product.name} · ${product.unitLabel}",
                 yourPriceUzs = storePrice,
-                areaAvgPriceUzs = product.avgPriceUzs
+                areaAvgPriceUzs = product.avgPriceUzs,
+                cheapestAreaPriceUzs = cheapest,
+                lostBasketsCount = lostForItem
             )
-        }.sortedByDescending { it.differenceUzs }
+        }.sortedByDescending { it.lostBasketsCount * 1000 + it.differenceUzs }
     }
 
-    // ---------- LOCATION & MODE ----------
+    fun computeStoreRoiStats(storeId: String, state: DokonTopUiState = _uiState.value): StoreRoiStats {
+        val storeDeals = state.expiryDeals.filter { it.storeId == storeId }
+        val activeDeals = storeDeals.filter { it.isActive && it.remainingQty > 0 }
+        val realizedRevenue = storeDeals.sumOf { it.reservedCount * it.discountPrice }
+        val projectedRemaining = activeDeals.sumOf { (it.remainingQty * it.discountPrice * 0.65).roundToInt() }
+        val totalReserved = storeDeals.sumOf { it.reservedCount }
+        val totalViews = storeDeals.sumOf { it.viewsCount }
+        return StoreRoiStats(
+            savedSpoilageRevenueUzs = realizedRevenue + projectedRemaining,
+            activeDealsCount = activeDeals.size,
+            totalReservedUnits = totalReserved,
+            nearbyViews1Km = totalViews
+        )
+    }
+
+    fun computeNeighborhoodDemand(storeId: String, state: DokonTopUiState = _uiState.value): NeighborhoodDemandStats {
+        val benchmarks = getNeighborhoodBenchmarks(storeId, state)
+        val lostTotal = benchmarks.take(4).sumOf { it.lostBasketsCount }
+        val recovered = state.recoveredBasketsByStore[storeId] ?: 0
+        val seed = abs(storeId.hashCode())
+        val weeklySearches = 168 + (seed % 42)
+        return NeighborhoodDemandStats(
+            weeklySearches500m = weeklySearches,
+            lostBasketsCount = lostTotal,
+            lostOpportunityUzs = lostTotal * 150_000,
+            recoveredBasketsCount = recovered,
+            topSearched = listOf(
+                TopSearchedItem(1, "Kungaboqar yog'i", 62),
+                TopSearchedItem(2, "Sut 3.2%", 48),
+                TopSearchedItem(3, "Shakar", 39)
+            )
+        )
+    }
+
+    // ---------- LOCATION, OVERPASS NEARBY STORES & MODE ----------
 
     fun updateUserLocation(lat: Double, lng: Double, isLiveGps: Boolean) {
-        _uiState.update { it.copy(userLat = lat, userLng = lng, hasLiveGps = isLiveGps) }
+        val areaLabel = inferUzbekistanAreaLabel(lat, lng)
+        val shouldFetch = lastFetchedLat == null || lastFetchedLng == null ||
+            haversineMeters(lastFetchedLat!!, lastFetchedLng!!, lat, lng) > 1200
+
+        _uiState.update {
+            it.copy(
+                userLat = lat,
+                userLng = lng,
+                hasLiveGps = isLiveGps,
+                selectedDistrict = if (isLiveGps) areaLabel else it.selectedDistrict
+            )
+        }
+        if (isLiveGps && shouldFetch) {
+            refreshNearbyStores(lat, lng, silent = true)
+        }
+    }
+
+    fun refreshNearbyStores(lat: Double = _uiState.value.userLat, lng: Double = _uiState.value.userLng, silent: Boolean = false) {
+        if (_uiState.value.isFetchingNearbyStores) return
+        lastFetchedLat = lat
+        lastFetchedLng = lng
+        val areaLabel = inferUzbekistanAreaLabel(lat, lng)
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(isFetchingNearbyStores = true) }
+            val result = OverpassStoreService.fetchNearbyStores(lat, lng, areaLabel, radiusMeters = 2500)
+            val fetchedStores = result.stores
+
+            _uiState.update { state ->
+                // Preserve stores that already have user alerts/business cabinet activity so nothing breaks
+                val activeAlertStoreIds = state.alerts.map { it.storeId }.toSet() +
+                    state.expiryDeals.map { it.storeId }.toSet() +
+                    state.activeBusinessStoreId
+                val preservedCore = state.stores.filter { it.id in activeAlertStoreIds }
+                val fetchedIds = fetchedStores.map { it.id }.toSet()
+                val mergedStores = fetchedStores + preservedCore.filterNot { it.id in fetchedIds }
+                val hydratedProducts = hydrateProductsForStores(state.products, fetchedStores)
+                val closestId = fetchedStores.firstOrNull()?.id ?: state.selectedMapStoreId
+
+                // Ensure at least 1 nearby fetched store has a live Yaroqli chegirma if user moved to a new city/area
+                val updatedDeals = if (fetchedStores.isNotEmpty() && state.expiryDeals.none { it.storeId in fetchedIds }) {
+                    val nearestStore = fetchedStores.first()
+                    val milk = hydratedProducts.firstOrNull { it.id == "musaffo_milk" }
+                    val origPrice = milk?.priceByStore?.get(nearestStore.id) ?: 12_000
+                    val discPrice = (((origPrice * 0.60).roundToInt() + 50) / 100) * 100
+                    val localDeal = ExpiryDeal(
+                        id = "deal_local_${nearestStore.id}",
+                        storeId = nearestStore.id,
+                        storeName = nearestStore.fullTitle,
+                        productId = milk?.id ?: "musaffo_milk",
+                        productName = milk?.name ?: "Sut Musaffo 3.2%",
+                        category = ProductCategory.SUT,
+                        visualType = ProductVisualType.MILK,
+                        unit = milk?.unitLabel ?: "1L",
+                        originalPrice = origPrice,
+                        discountPrice = discPrice,
+                        discountPercent = 40,
+                        daysLeft = 3,
+                        expiryDateLabel = computeExpiryDateLabel(3),
+                        totalQty = 10,
+                        remainingQty = 7,
+                        viewsCount = 54,
+                        reservedCount = 3,
+                        isActive = true,
+                        isExpirySoon = true
+                    )
+                    listOf(localDeal) + state.expiryDeals
+                } else {
+                    state.expiryDeals
+                }
+
+                val notice = when {
+                    silent -> null
+                    result.isFromLiveOsm -> "Yaqin atrofda ${fetchedStores.size} ta haqiqiy do'kon topildi ($areaLabel)"
+                    else -> "Oflayn rejim: joylashuvingiz yaqinida ${fetchedStores.size} ta do'kon ko'rsatildi"
+                }
+
+                state.copy(
+                    isFetchingNearbyStores = false,
+                    selectedDistrict = areaLabel,
+                    stores = mergedStores,
+                    products = hydratedProducts,
+                    expiryDeals = updatedDeals,
+                    selectedMapStoreId = closestId,
+                    snackbarMessage = notice ?: state.snackbarMessage
+                )
+            }
+        }
+    }
+
+    private fun hydrateProductsForStores(products: List<Product>, newStores: List<Store>): List<Product> {
+        if (newStores.isEmpty()) return products
+        return products.map { product ->
+            val updatedPrices = product.priceByStore.toMutableMap()
+            val baseMin = product.minPriceUzs.coerceAtLeast(1_000)
+            newStores.forEach { store ->
+                if (!updatedPrices.containsKey(store.id)) {
+                    val seed = abs((store.id + "_" + product.id).hashCode())
+                    // Deterministic +/- realistic neighborhood variance (-2% to +12% rounded to 100 so'm)
+                    val factor = when {
+                        store.name.contains("havas", true) || store.name.contains("bi1", true) -> 0.99 + (seed % 5) * 0.01
+                        store.name.contains("baraka", true) || store.name.contains("makro", true) -> 0.99 + (seed % 6) * 0.01
+                        store.name.contains("korzinka", true) -> 1.02 + (seed % 8) * 0.01
+                        else -> 0.98 + (seed % 14) * 0.01
+                    }
+                    val raw = (baseMin * factor).roundToInt()
+                    val rounded = ((raw + 50) / 100) * 100
+                    updatedPrices[store.id] = rounded.coerceAtLeast(1_000)
+                }
+            }
+            product.copy(priceByStore = updatedPrices)
+        }
+    }
+
+    private fun inferUzbekistanAreaLabel(lat: Double, lng: Double): String {
+        return when {
+            lat in 41.15..41.45 && lng in 69.05..69.45 -> when {
+                lat > 41.345 -> "Toshkent · Yunusobod"
+                lng < 69.235 -> "Toshkent · Chilonzor"
+                lng > 69.310 -> "Toshkent · Mirzo Ulug'bek"
+                lat < 41.300 -> "Toshkent · Mirobod"
+                else -> "Toshkent · Markaz"
+            }
+            lat in 39.55..39.75 && lng in 66.85..67.10 -> "Samarqand · Markaz"
+            lat in 39.68..39.85 && lng in 64.32..64.55 -> "Buxoro · Markaz"
+            lat in 40.30..40.46 && lng in 71.70..71.90 -> "Farg'ona · Markaz"
+            lat in 40.70..40.86 && lng in 72.25..72.45 -> "Andijon · Markaz"
+            lat in 40.94..41.08 && lng in 71.55..71.76 -> "Namangan · Markaz"
+            lat in 41.48..41.62 && lng in 60.55..60.72 -> "Urganch · Markaz"
+            lat in 42.40..42.54 && lng in 59.52..59.70 -> "Nukus · Markaz"
+            lat in 38.78..38.94 && lng in 65.72..65.88 -> "Qarshi · Markaz"
+            lat in 37.18..37.30 && lng in 67.20..67.38 -> "Termiz · Markaz"
+            lat in 40.04..40.18 && lng in 65.30..65.45 -> "Navoiy · Markaz"
+            lat in 40.06..40.18 && lng in 67.78..67.92 -> "Jizzax · Markaz"
+            else -> "O'zbekiston · Yaqin hudud"
+        }
     }
 
     fun selectDistrict(district: String) {
@@ -269,7 +452,8 @@ class DokonTopViewModel(application: Application) : AndroidViewModel(application
         productName: String,
         visualType: ProductVisualType,
         alertType: AlertType,
-        note: String
+        note: String,
+        photoPath: String? = null
     ) {
         val now = System.currentTimeMillis() / 1000L
         val rewardPoints = if (alertType == AlertType.EXPIRED_PRODUCT) 20 else 10
@@ -289,7 +473,8 @@ class DokonTopViewModel(application: Application) : AndroidViewModel(application
             createdEpochSec = now,
             deadlineEpochSec = now + 24 * 3600L,
             status = AlertStatus.PRIVATE_24H,
-            submittedByCurrentUser = true
+            submittedByCurrentUser = true,
+            shopperPhotoPath = photoPath
         )
 
         val storeTitle = _uiState.value.stores.firstOrNull { it.id == storeId }?.fullTitle ?: "Do'kon"
@@ -304,7 +489,7 @@ class DokonTopViewModel(application: Application) : AndroidViewModel(application
         persistAsync()
     }
 
-    fun resolveAlertAsOwner(alertId: String, explanation: String) {
+    fun resolveAlertAsOwner(alertId: String, explanation: String, photoPath: String? = null) {
         val now = System.currentTimeMillis() / 1000L
         _uiState.update { state ->
             var targetStoreId: String? = null
@@ -321,17 +506,18 @@ class DokonTopViewModel(application: Application) : AndroidViewModel(application
                                 "Muddati o'tgan mahsulot darhol olib tashlandi va yangi partiya joylandi."
                             },
                             resolvedEpochSec = now,
-                            penaltyApplied = 0.0
+                            penaltyApplied = 0.0,
+                            ownerProofPhotoPath = photoPath ?: alert.ownerProofPhotoPath
                         )
                     } else {
-                        // Resolved AFTER 24h -> partial recovery (-1.0 -> -0.4), stays public with Oldin -> Keyin proof
                         alert.copy(
                             status = AlertStatus.RESOLVED_AFTER_24H,
                             ownerExplanation = explanation.ifBlank {
                                 "Muammo bartaraf etildi, yangi mahsulot qo'yildi va isbot rasmi yuklandi."
                             },
                             resolvedEpochSec = now,
-                            penaltyApplied = 0.4
+                            penaltyApplied = 0.4,
+                            ownerProofPhotoPath = photoPath ?: alert.ownerProofPhotoPath
                         )
                     }
                 } else {
@@ -361,7 +547,6 @@ class DokonTopViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    /** Demo helper inside Business Cabinet to watch a 24h private warning expire live */
     fun simulateExpireAlertTimer(alertId: String) {
         val now = System.currentTimeMillis() / 1000L
         _uiState.update { state ->
@@ -383,7 +568,345 @@ class DokonTopViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    // ---------- SILENT SHOPPER & FAIR RATING RECOVERY (7-day Anti-Fraud + 3x QR weight) ----------
+    // ---------- B2B STORE MANAGEMENT, LIVE PRICE UPDATES & HONEST PROMOTIONS ----------
+
+    fun updateStoreProductPrice(storeId: String, productId: String, newPriceUzs: Int) {
+        if (newPriceUzs < 500) return
+        _uiState.update { state ->
+            val oldLost = getNeighborhoodBenchmarks(storeId, state)
+                .firstOrNull { it.productId == productId }?.lostBasketsCount ?: 0
+
+            val updatedProducts = state.products.map { product ->
+                if (product.id == productId) {
+                    val newPrices = product.priceByStore + (storeId to newPriceUzs)
+                    product.copy(priceByStore = newPrices)
+                } else {
+                    product
+                }
+            }
+            val tempState = state.copy(products = updatedProducts)
+            val newLost = getNeighborhoodBenchmarks(storeId, tempState)
+                .firstOrNull { it.productId == productId }?.lostBasketsCount ?: 0
+            val recoveredDelta = (oldLost - newLost).coerceAtLeast(0)
+            val updatedRecoveredMap = if (recoveredDelta > 0) {
+                state.recoveredBasketsByStore + (storeId to ((state.recoveredBasketsByStore[storeId] ?: 0) + recoveredDelta))
+            } else {
+                state.recoveredBasketsByStore
+            }
+
+            val prodName = state.products.firstOrNull { it.id == productId }?.name ?: "Mahsulot"
+            val msg = if (recoveredDelta > 0) {
+                "$prodName narxi ${formatSom(newPriceUzs)} ga tushirildi · $recoveredDelta ta savat qaytarildi ✓"
+            } else {
+                "$prodName narxi ${formatSom(newPriceUzs)} ga yangilandi (Asosiy va Savatda aks etdi)"
+            }
+            state.copy(
+                products = updatedProducts,
+                recoveredBasketsByStore = updatedRecoveredMap,
+                snackbarMessage = msg
+            )
+        }
+    }
+
+    // ---------- B2B2C YAROQLI CHEGIRMA (EXPIRY-SOON DEALS & RESERVATIONS) ----------
+
+    fun reserveExpiryDeal(dealId: String, quantity: Int): DealReservation? {
+        val state = _uiState.value
+        val deal = state.expiryDeals.firstOrNull { it.id == dealId && it.isActive } ?: return null
+        val safeQty = quantity.coerceIn(1, deal.remainingQty.coerceAtLeast(1))
+        if (deal.remainingQty < safeQty) return null
+
+        val code = "DT-${(100..999).random()}"
+        val totalPrice = deal.discountPrice * safeQty
+        val savedAmount = ((deal.originalPrice - deal.discountPrice) * safeQty).coerceAtLeast(0)
+        val now = System.currentTimeMillis() / 1000L
+
+        val reservation = DealReservation(
+            code = code,
+            dealId = deal.id,
+            storeId = deal.storeId,
+            storeName = deal.storeName,
+            productName = deal.productName,
+            visualType = deal.visualType,
+            unit = deal.unit,
+            expiryDateLabel = deal.expiryDateLabel,
+            quantity = safeQty,
+            totalPrice = totalPrice,
+            savedAmount = savedAmount,
+            timestamp = now,
+            status = "Kutilmoqda"
+        )
+
+        _uiState.update { current ->
+            val updatedDeals = current.expiryDeals.map { d ->
+                if (d.id == dealId) {
+                    val nextRem = (d.remainingQty - safeQty).coerceAtLeast(0)
+                    d.copy(
+                        remainingQty = nextRem,
+                        reservedCount = d.reservedCount + safeQty,
+                        viewsCount = d.viewsCount + 1
+                    )
+                } else {
+                    d
+                }
+            }
+            current.copy(
+                expiryDeals = updatedDeals,
+                dealReservations = listOf(reservation) + current.dealReservations,
+                userPoints = current.userPoints + 10,
+                monthlyExpense = current.monthlyExpense.copy(
+                    totalSavedUzs = current.monthlyExpense.totalSavedUzs + savedAmount
+                ),
+                snackbarMessage = "Band qilindi! Kod: $code · ${formatSom(savedAmount)} tejadingiz (+10 ball)"
+            )
+        }
+        persistAsync()
+        return reservation
+    }
+
+    fun completeDealReservation(code: String) {
+        _uiState.update { state ->
+            val updated = state.dealReservations.map { r ->
+                if (r.code == code) r.copy(status = "Olib ketildi ✓") else r
+            }
+            state.copy(
+                dealReservations = updated,
+                snackbarMessage = "Kod $code topshirildi ✓ · Tushum tasdiqlandi"
+            )
+        }
+        persistAsync()
+    }
+
+    fun createExpiryDeal(
+        storeId: String,
+        productId: String,
+        discountPriceUzs: Int,
+        daysLeft: Int,
+        totalQty: Int,
+        notifyNearbyRadius: Boolean
+    ): Boolean {
+        val state = _uiState.value
+        val product = state.products.firstOrNull { it.id == productId } ?: return false
+        val store = state.stores.firstOrNull { it.id == storeId } ?: return false
+        val originalPrice = product.priceByStore[storeId] ?: product.avgPriceUzs
+        if (originalPrice <= 0 || discountPriceUzs <= 0) return false
+
+        val pct = (((originalPrice - discountPriceUzs).toDouble() / originalPrice.toDouble()) * 100.0).roundToInt()
+        if (pct < 20) {
+            _uiState.update {
+                it.copy(
+                    snackbarMessage = "Yaroqli chegirma kamida -20% haqiqiy arzonlashtirish bo'lishi shart"
+                )
+            }
+            return false
+        }
+
+        val safeDays = daysLeft.coerceIn(1, 5)
+        val safeQty = totalQty.coerceIn(1, 50)
+        val newDeal = ExpiryDeal(
+            id = "deal_${System.currentTimeMillis()}",
+            storeId = store.id,
+            storeName = store.fullTitle,
+            productId = product.id,
+            productName = product.name,
+            category = product.category,
+            visualType = product.visualType,
+            unit = product.unitLabel,
+            originalPrice = originalPrice,
+            discountPrice = discountPriceUzs,
+            discountPercent = pct.coerceIn(20, 75),
+            daysLeft = safeDays,
+            expiryDateLabel = computeExpiryDateLabel(safeDays),
+            totalQty = safeQty,
+            remainingQty = safeQty,
+            viewsCount = if (notifyNearbyRadius) 42 else 12,
+            reservedCount = 0,
+            isActive = true,
+            isExpirySoon = true,
+            notifyNearbyRadius = notifyNearbyRadius
+        )
+
+        _uiState.update { current ->
+            val reachText = if (notifyNearbyRadius) " · ~420 yaqin xaridorga xabar yuborildi" else ""
+            current.copy(
+                expiryDeals = listOf(newDeal) + current.expiryDeals,
+                snackbarMessage = "Yaroqli chegirma (-$pct%) e'lon qilindi$reachText"
+            )
+        }
+        persistAsync()
+        return true
+    }
+
+    fun toggleExpiryDealActive(dealId: String) {
+        _uiState.update { state ->
+            var nextActive = false
+            val updated = state.expiryDeals.map { d ->
+                if (d.id == dealId) {
+                    nextActive = !d.isActive
+                    d.copy(isActive = nextActive)
+                } else d
+            }
+            state.copy(
+                expiryDeals = updated,
+                snackbarMessage = if (nextActive) "Yaroqli chegirma faollashtirildi" else "Yaroqli chegirma to'xtatildi"
+            )
+        }
+        persistAsync()
+    }
+
+    fun deleteExpiryDeal(dealId: String) {
+        _uiState.update { state ->
+            state.copy(
+                expiryDeals = state.expiryDeals.filterNot { it.id == dealId },
+                snackbarMessage = "Yaroqli chegirma o'chirildi"
+            )
+        }
+        persistAsync()
+    }
+
+    private fun computeExpiryDateLabel(daysLeft: Int): String {
+        val cal = java.util.Calendar.getInstance()
+        cal.add(java.util.Calendar.DAY_OF_MONTH, daysLeft)
+        val day = cal.get(java.util.Calendar.DAY_OF_MONTH)
+        val monthsUz = listOf(
+            "yanvar", "fevral", "mart", "aprel", "may", "iyun",
+            "iyul", "avgust", "sentabr", "oktabr", "noyabr", "dekabr"
+        )
+        val monthName = monthsUz[cal.get(java.util.Calendar.MONTH).coerceIn(0, 11)]
+        return "$day-${monthName}gacha"
+    }
+
+    fun updateStoreInfo(storeId: String, workingHours: String, phone: String, isOpen: Boolean) {
+        _uiState.update { state ->
+            val updatedStores = state.stores.map { store ->
+                if (store.id == storeId) {
+                    store.copy(
+                        workingHours = workingHours.trim().ifBlank { store.workingHours },
+                        phone = phone.trim().ifBlank { store.phone },
+                        isOpen = isOpen
+                    )
+                } else {
+                    store
+                }
+            }
+            state.copy(
+                stores = updatedStores,
+                snackbarMessage = "Do'kon ma'lumotlari saqlandi ✓"
+            )
+        }
+    }
+
+    fun createHonestPromotion(
+        storeId: String,
+        productId: String,
+        title: String,
+        subtitle: String,
+        promoPriceUzs: Int,
+        durationDays: Int
+    ): Boolean {
+        val state = _uiState.value
+        val product = state.products.firstOrNull { it.id == productId } ?: return false
+        val avg30d = product.avg30dPriceUzs
+        if (promoPriceUzs <= 0 || promoPriceUzs >= avg30d) {
+            _uiState.update {
+                it.copy(
+                    snackbarMessage = "Soxta chegirma bloklandi: narx 30 kunlik o'rtachadan (${formatSom(avg30d)}) past bo'lishi shart"
+                )
+            }
+            return false
+        }
+
+        val discountPct = (((avg30d - promoPriceUzs).toDouble() / avg30d.toDouble()) * 100.0)
+            .roundToInt()
+            .coerceIn(1, 70)
+
+        val promo = StorePromotion(
+            id = "promo_${System.currentTimeMillis()}",
+            storeId = storeId,
+            title = title.trim().ifBlank { "${product.name} — Halol aksiya" },
+            subtitle = subtitle.trim().ifBlank {
+                "30 kunlik o'rtacha ${formatSom(avg30d)} dan haqiqiy -$discountPct% arzonlashtirildi."
+            },
+            discountTag = "-$discountPct%",
+            validUntil = "$durationDays kun davomida",
+            productId = product.id,
+            promoPriceUzs = promoPriceUzs,
+            durationDays = durationDays,
+            viewsCount = 18,
+            cartAddsCount = 3,
+            isActive = true
+        )
+
+        val storeName = state.stores.firstOrNull { it.id == storeId }?.name ?: "Do'kon"
+        _uiState.update { current ->
+            val updatedProducts = current.products.map { p ->
+                if (p.id == product.id) {
+                    p.copy(
+                        priceByStore = p.priceByStore + (storeId to promoPriceUzs),
+                        discountStatus = DiscountStatus.REAL_DISCOUNT,
+                        discountPercent = discountPct,
+                        hasActiveHonestPromo = true,
+                        discountExplanation = "Halol aksiya ($storeName): 30 kunlik o'rtacha ${formatSom(avg30d)} o'rniga ${formatSom(promoPriceUzs)} (-$discountPct%)."
+                    )
+                } else {
+                    p
+                }
+            }
+            current.copy(
+                promotions = listOf(promo) + current.promotions,
+                products = updatedProducts,
+                snackbarMessage = "Halol aksiya ishga tushdi! Asosiy ekranda -$discountPct% ko'rinadi"
+            )
+        }
+        return true
+    }
+
+    fun togglePromotionActive(promoId: String) {
+        _uiState.update { state ->
+            val target = state.promotions.firstOrNull { it.id == promoId } ?: return@update state
+            val nextActive = !target.isActive
+            val updatedPromos = state.promotions.map { p ->
+                if (p.id == promoId) p.copy(isActive = nextActive) else p
+            }
+            val updatedProducts = if (target.productId != null) {
+                val stillHasActive = updatedPromos.any { it.productId == target.productId && it.isActive }
+                state.products.map { prod ->
+                    if (prod.id == target.productId) prod.copy(hasActiveHonestPromo = stillHasActive)
+                    else prod
+                }
+            } else {
+                state.products
+            }
+            state.copy(
+                promotions = updatedPromos,
+                products = updatedProducts,
+                snackbarMessage = if (nextActive) "Aksiya qayta faollashtirildi" else "Aksiya vaqtincha to'xtatildi"
+            )
+        }
+    }
+
+    fun deletePromotion(promoId: String) {
+        _uiState.update { state ->
+            val target = state.promotions.firstOrNull { it.id == promoId }
+            val updatedPromos = state.promotions.filterNot { it.id == promoId }
+            val updatedProducts = if (target?.productId != null) {
+                val stillHasActive = updatedPromos.any { it.productId == target.productId && it.isActive }
+                state.products.map { prod ->
+                    if (prod.id == target.productId) prod.copy(hasActiveHonestPromo = stillHasActive)
+                    else prod
+                }
+            } else {
+                state.products
+            }
+            state.copy(
+                promotions = updatedPromos,
+                products = updatedProducts,
+                snackbarMessage = "Aksiya o'chirildi"
+            )
+        }
+    }
+
+    // ---------- SILENT SHOPPER & FAIR RATING RECOVERY ----------
 
     fun dismissSilentPrompt() {
         _uiState.update { it.copy(silentPrompt = null) }
@@ -464,7 +987,7 @@ class DokonTopViewModel(application: Application) : AndroidViewModel(application
         persistAsync()
     }
 
-    // ---------- CART, FAVORITES, PRICE ALERTS, OILAM & B2B PROMOS ----------
+    // ---------- CART, FAVORITES, PRICE ALERTS & OILAM ----------
 
     fun addToCart(productId: String) {
         _uiState.update { state ->
@@ -567,25 +1090,6 @@ class DokonTopViewModel(application: Application) : AndroidViewModel(application
             state.copy(familyMembers = state.familyMembers.filterNot { it.id == memberId })
         }
         persistAsync()
-    }
-
-    fun createHonestPromotion(storeId: String, title: String, subtitle: String, discountTag: String) {
-        val cleanTitle = title.trim()
-        if (cleanTitle.isEmpty()) return
-        val promo = StorePromotion(
-            id = "promo_${System.currentTimeMillis()}",
-            storeId = storeId,
-            title = cleanTitle,
-            subtitle = subtitle.ifBlank { "Yaqin xaridorlar uchun halol aksiya." },
-            discountTag = discountTag.ifBlank { "-10%" },
-            validUntil = "7 kun davomida"
-        )
-        _uiState.update { state ->
-            state.copy(
-                promotions = listOf(promo) + state.promotions,
-                snackbarMessage = "Halol aksiya e'lon qilindi (reytingga ta'sir qilmaydi)"
-            )
-        }
     }
 
     fun buildShareableCartText(): String {

@@ -70,6 +70,7 @@ import uz.dokontop.app.data.Product
 import uz.dokontop.app.data.StoreComputedMetrics
 import uz.dokontop.app.data.TimeRange
 import uz.dokontop.app.ui.components.CrispCard
+import uz.dokontop.app.ui.components.ExpandableText
 import uz.dokontop.app.ui.components.HeroBezierChart
 import uz.dokontop.app.ui.components.ProductThumbnail
 import uz.dokontop.app.ui.components.StatusPill
@@ -253,17 +254,31 @@ fun ProductDetailScreen(
                                     modifier = Modifier.size(20.dp)
                                 )
                                 Spacer(modifier = Modifier.width(10.dp))
-                                Column {
-                                    Text(
-                                        text = "Haqiqiy chegirma -${product.discountPercent}%",
-                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                        color = DokonColors.QualityGreenDark
-                                    )
-                                    Spacer(modifier = Modifier.height(2.dp))
-                                    Text(
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = "Haqiqiy chegirma -${product.discountPercent}%",
+                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = DokonColors.QualityGreenDark
+                                        )
+                                        if (product.hasActiveHonestPromo) {
+                                            StatusPill(
+                                                text = "Halol aksiya ✓",
+                                                backgroundColor = DokonColors.SoftRoseTint,
+                                                contentColor = DokonColors.BrandRose
+                                            )
+                                        }
+                                    }
+                                    Spacer(modifier = Modifier.height(3.dp))
+                                    ExpandableText(
                                         text = product.discountExplanation,
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = DokonColors.QualityGreenDark
+                                        color = DokonColors.QualityGreenDark,
+                                        collapsedMaxLines = 2,
+                                        toggleColor = DokonColors.QualityGreenDark
                                     )
                                 }
                             }
@@ -286,17 +301,19 @@ fun ProductDetailScreen(
                                     modifier = Modifier.size(20.dp)
                                 )
                                 Spacer(modifier = Modifier.width(10.dp))
-                                Column {
+                                Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         text = "Soxta chegirma: oldin oshirilgan",
                                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                                         color = DokonColors.DangerRedDark
                                     )
-                                    Spacer(modifier = Modifier.height(2.dp))
-                                    Text(
+                                    Spacer(modifier = Modifier.height(3.dp))
+                                    ExpandableText(
                                         text = product.discountExplanation,
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = DokonColors.DangerRedDark
+                                        color = DokonColors.DangerRedDark,
+                                        collapsedMaxLines = 2,
+                                        toggleColor = DokonColors.DangerRedDark
                                     )
                                 }
                             }
@@ -311,10 +328,11 @@ fun ProductDetailScreen(
                                     .padding(12.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(
+                                ExpandableText(
                                     text = product.discountExplanation,
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = DokonColors.TextSecondary
+                                    color = DokonColors.TextSecondary,
+                                    collapsedMaxLines = 2
                                 )
                             }
                         }

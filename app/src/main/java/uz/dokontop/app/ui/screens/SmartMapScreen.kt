@@ -18,7 +18,6 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,6 +27,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -44,12 +44,15 @@ import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.EmojiEvents
+import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.Map
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Storefront
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -103,6 +106,7 @@ fun SmartMapScreen(
     onSelectStore: (String?) -> Unit,
     onOpenStoreProfile: (String) -> Unit,
     onLocationDetected: (Double, Double, Boolean) -> Unit,
+    onRefreshNearbyStores: (Double, Double) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -110,7 +114,6 @@ fun SmartMapScreen(
     var isListMode by remember { mutableStateOf(false) }
     var mapViewRef by remember { mutableStateOf<MapView?>(null) }
 
-    // Configure OSMDroid userAgent before MapView creation
     remember(context) {
         Configuration.getInstance().userAgentValue = context.packageName
         true
@@ -132,13 +135,15 @@ fun SmartMapScreen(
                     fused.lastLocation.addOnSuccessListener { loc ->
                         if (loc != null && loc.latitude in 37.0..46.0 && loc.longitude in 55.0..74.0) {
                             onLocationDetected(loc.latitude, loc.longitude, true)
+                            mapViewRef?.controller?.setZoom(15.8)
                             mapViewRef?.controller?.animateTo(GeoPoint(loc.latitude, loc.longitude))
                         } else {
-                            // Smooth fallback to Tashkent center
+                            mapViewRef?.controller?.setZoom(15.2)
                             mapViewRef?.controller?.animateTo(GeoPoint(uiState.userLat, uiState.userLng))
                         }
                     }
                 } catch (_: SecurityException) {
+                    mapViewRef?.controller?.setZoom(15.2)
                     mapViewRef?.controller?.animateTo(GeoPoint(uiState.userLat, uiState.userLng))
                 }
             }
@@ -153,6 +158,7 @@ fun SmartMapScreen(
         if (granted) {
             fetchLocation()
         } else {
+            mapViewRef?.controller?.setZoom(15.2)
             mapViewRef?.controller?.animateTo(GeoPoint(uiState.userLat, uiState.userLng))
         }
     }
@@ -161,15 +167,30 @@ fun SmartMapScreen(
         fetchLocation()
     }
 
-    val filteredStores = remember(storeMetrics, uiState.activeMapFilter, searchQuery) {
+    val activeDealsByStore = remember(uiState.expiryDeals) {
+        uiState.expiryDeals
+            .filter { it.isActive && it.remainingQty > 0 }
+            .groupBy { it.storeId }
+    }
+
+    val filteredStores = remember(storeMetrics, uiState.activeMapFilter, searchQuery, activeDealsByStore) {
         val q = searchQuery.trim()
         val byQuery = if (q.isEmpty()) storeMetrics else storeMetrics.filter {
             it.store.name.contains(q, ignoreCase = true) ||
                 it.store.branch.contains(q, ignoreCase = true) ||
-                it.store.district.contains(q, ignoreCase = true)
+                it.store.district.contains(q, ignoreCase = true) ||
+                it.store.storeType.contains(q, ignoreCase = true)
         }
         when (uiState.activeMapFilter) {
             MapFilter.BARCHASI -> byQuery
+            MapFilter.YAROQLI_CHEGIRMA -> {
+                val withDeals = byQuery.filter { activeDealsByStore.containsKey(it.store.id) }
+                if (withDeals.isNotEmpty()) {
+                    withDeals.sortedByDescending { m ->
+                        activeDealsByStore[m.store.id]?.maxOfOrNull { it.discountPercent } ?: 0
+                    }
+                } else byQuery
+            }
             MapFilter.ENG_SIFATLI -> byQuery.sortedByDescending { it.effectiveQualityRating }
             MapFilter.ENG_ARZON -> byQuery.sortedBy { it.cartTotalUzs }
             MapFilter.ENG_YAXSHI -> byQuery.sortedByDescending { it.effectiveQualityRating + it.effectivePriceRating }
@@ -192,13 +213,12 @@ fun SmartMapScreen(
             .background(DokonColors.CanvasBackground)
     ) {
         if (!isListMode) {
-            // Interactive OpenStreetMap Engine (osmdroid)
             AndroidView(
                 factory = { ctx ->
                     MapView(ctx).apply {
                         setTileSource(TileSourceFactory.MAPNIK)
                         setMultiTouchControls(true)
-                        controller.setZoom(13.8)
+                        controller.setZoom(15.8)
                         controller.setCenter(GeoPoint(uiState.userLat, uiState.userLng))
                         mapViewRef = this
                     }
@@ -206,7 +226,6 @@ fun SmartMapScreen(
                 update = { mapView ->
                     mapView.overlays.clear()
 
-                    // Add user location pulse dot
                     val userMarker = Marker(mapView).apply {
                         position = GeoPoint(uiState.userLat, uiState.userLng)
                         setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
@@ -215,14 +234,17 @@ fun SmartMapScreen(
                     }
                     mapView.overlays.add(userMarker)
 
-                    // Add custom Canvas pill markers for each store
                     filteredStores.forEach { metric ->
                         val isSelected = metric.store.id == selectedMetric?.store?.id
                         val isCartMode = uiState.activeMapFilter == MapFilter.MENING_SAVATIM
-                        val label = if (isCartMode) {
-                            "${formatShortSom(metric.cartTotalUzs)} · ${metric.store.name}"
-                        } else {
-                            "${formatRating(metric.effectiveQualityRating)} · ${metric.store.name}"
+                        val isDealMode = uiState.activeMapFilter == MapFilter.YAROQLI_CHEGIRMA
+                        val storeDeals = activeDealsByStore[metric.store.id].orEmpty()
+                        val bestDiscountPct = storeDeals.maxOfOrNull { it.discountPercent } ?: 0
+                        val shortName = metric.store.name.take(14)
+                        val label = when {
+                            isDealMode && bestDiscountPct > 0 -> "-$bestDiscountPct% · $shortName"
+                            isCartMode -> "${formatShortSom(metric.cartTotalUzs)} · $shortName"
+                            else -> "${formatRating(metric.effectiveQualityRating)} · $shortName"
                         }
 
                         val markerTier = if (isCartMode) {
@@ -251,7 +273,8 @@ fun SmartMapScreen(
                                 label = label,
                                 tier = markerTier,
                                 hasNominationRing = hasNominationRing,
-                                isSelected = isSelected
+                                isSelected = isSelected,
+                                isDealHighlight = isDealMode && bestDiscountPct > 0
                             )
                             setOnMarkerClickListener { _, _ ->
                                 onSelectStore(metric.store.id)
@@ -275,12 +298,11 @@ fun SmartMapScreen(
                 }
             }
         } else {
-            // Clean List Fallback / Toggle View
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(DokonColors.CanvasBackground),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 190.dp, bottom = 124.dp),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 236.dp, bottom = 128.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 items(filteredStores, key = { it.store.id }) { metric ->
@@ -293,13 +315,13 @@ fun SmartMapScreen(
             }
         }
 
-        // Floating Top Controls: Offline strip, Search bar, Filter chips
+        // Floating Top Controls: Offline strip, Search bar, Filter chips, + Dedicated "Yaqin do'konlar" Overpass Button
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .statusBarsPadding()
                 .padding(horizontal = 16.dp, vertical = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Surface(
                 shape = CircleShape,
@@ -372,31 +394,99 @@ fun SmartMapScreen(
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(MapFilter.entries) { filter ->
                     val active = uiState.activeMapFilter == filter
+                    val isExpiryChip = filter == MapFilter.YAROQLI_CHEGIRMA
                     Surface(
                         onClick = { onSelectFilter(filter) },
                         shape = CircleShape,
-                        color = if (active) DokonColors.JetBlack else DokonColors.CardSurface,
+                        color = when {
+                            active && isExpiryChip -> DokonColors.BrandRose
+                            active -> DokonColors.JetBlack
+                            else -> DokonColors.CardSurface
+                        },
                         shadowElevation = 2.dp,
                         border = BorderStroke(
                             1.dp,
-                            if (active) DokonColors.JetBlack else DokonColors.CardBorder
+                            when {
+                                active && isExpiryChip -> DokonColors.BrandRose
+                                active -> DokonColors.JetBlack
+                                isExpiryChip -> DokonColors.BrandRose.copy(alpha = 0.45f)
+                                else -> DokonColors.CardBorder
+                            }
                         ),
                         modifier = Modifier
                             .height(38.dp)
                             .testTag("map_filter_${filter.name.lowercase()}")
                     ) {
-                        Box(
+                        Row(
                             modifier = Modifier.padding(horizontal = 14.dp),
-                            contentAlignment = Alignment.Center
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
+                            if (isExpiryChip) {
+                                Icon(
+                                    imageVector = Icons.Rounded.LocalFireDepartment,
+                                    contentDescription = null,
+                                    tint = if (active) Color.White else DokonColors.BrandRose,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Spacer(modifier = Modifier.width(5.dp))
+                            }
                             Text(
                                 text = filter.titleUz,
                                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                color = if (active) Color.White else DokonColors.TextPrimary,
+                                color = when {
+                                    active -> Color.White
+                                    isExpiryChip -> DokonColors.BrandRose
+                                    else -> DokonColors.TextPrimary
+                                },
                                 maxLines = 1
                             )
                         }
                     }
+                }
+            }
+
+            // Dedicated "Yaqin do'konlar" Overpass Discovery Pill Button
+            Surface(
+                onClick = {
+                    val center = mapViewRef?.mapCenter
+                    val queryLat = center?.latitude ?: uiState.userLat
+                    val queryLng = center?.longitude ?: uiState.userLng
+                    onRefreshNearbyStores(queryLat, queryLng)
+                },
+                shape = CircleShape,
+                color = DokonColors.CardSurface,
+                shadowElevation = 3.dp,
+                border = BorderStroke(1.dp, DokonColors.BrandRose.copy(alpha = 0.35f)),
+                modifier = Modifier
+                    .align(Alignment.Start)
+                    .height(38.dp)
+                    .testTag("map_nearby_stores_button")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (uiState.isFetchingNearbyStores) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(15.dp),
+                            color = DokonColors.BrandRose,
+                            strokeWidth = 2.dp
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.Storefront,
+                            contentDescription = null,
+                            tint = DokonColors.BrandRose,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = if (uiState.isFetchingNearbyStores) "Qidirilmoqda..." else "Yaqin do'konlar",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                        color = DokonColors.BrandRose,
+                        maxLines = 1
+                    )
                 }
             }
         }
@@ -405,7 +495,7 @@ fun SmartMapScreen(
         Column(
             modifier = Modifier
                 .align(Alignment.CenterEnd)
-                .padding(end = 16.dp, bottom = 90.dp),
+                .padding(end = 16.dp, bottom = 140.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             if (!isListMode) {
@@ -458,14 +548,15 @@ fun SmartMapScreen(
             }
         }
 
-        // Floating Bottom Store Preview Card (hovering above Floating Pill Dock)
+        // Floating Bottom Store Preview Card with guaranteed 112.dp + navigationBarsPadding() clearance above Scanner FAB
         AnimatedVisibility(
             visible = !isListMode && selectedMetric != null,
             enter = slideInVertically { it / 2 } + fadeIn(),
             exit = slideOutVertically { it / 2 } + fadeOut(),
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .padding(start = 16.dp, end = 16.dp, bottom = 104.dp)
+                .navigationBarsPadding()
+                .padding(start = 16.dp, end = 16.dp, bottom = 112.dp)
         ) {
             selectedMetric?.let { metric ->
                 val storeAlerts = uiState.alerts.filter { it.storeId == metric.store.id }
@@ -479,32 +570,45 @@ fun SmartMapScreen(
                         .fillMaxWidth()
                         .testTag("map_store_preview_card")
                 ) {
-                    Column(modifier = Modifier.padding(16.dp)) {
+                    Column(modifier = Modifier.padding(15.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Text(
-                                text = metric.store.fullTitle,
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
-                                color = DokonColors.TextPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = formatDistance(metric.distanceMeters),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = DokonColors.TextSecondary,
-                                maxLines = 1
-                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = metric.store.fullTitle,
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                                    color = DokonColors.TextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = metric.store.storeType,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = DokonColors.TextSecondary,
+                                    maxLines = 1
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Surface(
+                                shape = CircleShape,
+                                color = DokonColors.SubtleSurface
+                            ) {
+                                Text(
+                                    text = formatDistance(metric.distanceMeters),
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = DokonColors.TextPrimary,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
                         }
 
                         Spacer(modifier = Modifier.height(8.dp))
 
-                        // Nomination + Dual Ratings Row
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -546,9 +650,8 @@ fun SmartMapScreen(
                             )
                         }
 
-                        Spacer(modifier = Modifier.height(9.dp))
+                        Spacer(modifier = Modifier.height(8.dp))
 
-                        // Transparency Status Strip
                         if (hasOverdue) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -596,9 +699,54 @@ fun SmartMapScreen(
                             }
                         }
 
+                        val storeActiveDeals = activeDealsByStore[metric.store.id].orEmpty()
+                        if (storeActiveDeals.isNotEmpty()) {
+                            val maxPct = storeActiveDeals.maxOf { it.discountPercent }
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Surface(
+                                onClick = { onOpenStoreProfile(metric.store.id) },
+                                shape = RoundedCornerShape(10.dp),
+                                color = DokonColors.SoftRoseTint,
+                                border = BorderStroke(1.dp, DokonColors.SoftRoseBorder),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("map_preview_expiry_strip")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.LocalFireDepartment,
+                                            contentDescription = null,
+                                            tint = DokonColors.BrandRose,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = "${storeActiveDeals.size} ta yaroqli chegirma (-$maxPct% gacha)",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                            color = DokonColors.BrandRose,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Text(
+                                        text = "Ochish →",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = DokonColors.BrandRose
+                                    )
+                                }
+                            }
+                        }
+
                         Spacer(modifier = Modifier.height(8.dp))
 
-                        // Cart Total Line
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -627,7 +775,7 @@ fun SmartMapScreen(
                             ),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(48.dp)
+                                .height(46.dp)
                                 .testTag("open_store_profile_button")
                         ) {
                             Text(
@@ -686,18 +834,21 @@ private fun StoreListRowCard(
                 )
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    text = "${formatDistance(metric.distanceMeters)} · Sifat ${formatRating(metric.effectiveQualityRating)} ★ · Narx ${formatRating(metric.effectivePriceRating)} ★",
+                    text = "${metric.store.storeType} · ${formatDistance(metric.distanceMeters)} · Sifat ${formatRating(metric.effectiveQualityRating)} ★",
                     style = MaterialTheme.typography.bodySmall,
                     color = DokonColors.TextSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
+            Spacer(modifier = Modifier.width(8.dp))
             Column(horizontalAlignment = Alignment.End) {
                 Text(
                     text = if (isCartFilter) formatSom(metric.cartTotalUzs) else formatShortSom(metric.cartTotalUzs),
                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
-                    color = DokonColors.TextPrimary
+                    color = DokonColors.TextPrimary,
+                    maxLines = 1,
+                    softWrap = false
                 )
                 if (metric.overdueAlertsCount > 0) {
                     StatusPill(
@@ -719,24 +870,28 @@ private fun StoreListRowCard(
     }
 }
 
-/** Renders crisp pill markers with tier color, lime nomination ring, and high-contrast typography */
 private fun createStorePillDrawable(
     context: Context,
     label: String,
     tier: StoreTier,
     hasNominationRing: Boolean,
-    isSelected: Boolean
+    isSelected: Boolean,
+    isDealHighlight: Boolean = false
 ): BitmapDrawable {
     val density = context.resources.displayMetrics.density
     val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        textSize = (if (isSelected) 13.5f else 12.5f) * density
+        textSize = (if (isSelected) 13.0f else 12.0f) * density
         typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-        color = if (isSelected) android.graphics.Color.WHITE else android.graphics.Color.parseColor("#18181B")
+        color = when {
+            isSelected -> android.graphics.Color.WHITE
+            isDealHighlight -> android.graphics.Color.parseColor("#9F1239")
+            else -> android.graphics.Color.parseColor("#18181B")
+        }
     }
 
-    val dotRadius = 4.5f * density
-    val padH = 12f * density
-    val padV = 7f * density
+    val dotRadius = 4.2f * density
+    val padH = 11f * density
+    val padV = 6.5f * density
     val dotGap = 6f * density
     val textWidth = textPaint.measureText(label)
     val pillW = (padH * 2 + dotRadius * 2 + dotGap + textWidth).toInt()
@@ -749,15 +904,17 @@ private fun createStorePillDrawable(
     val bitmap = Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(bitmap)
 
-    val tierHex = when (tier) {
-        StoreTier.GREEN -> "#10B981"
-        StoreTier.AMBER -> "#F59E0B"
-        StoreTier.RED -> "#991B1B"
+    val tierHex = when {
+        isDealHighlight -> "#E11D48"
+        tier == StoreTier.GREEN -> "#10B981"
+        tier == StoreTier.AMBER -> "#F59E0B"
+        else -> "#991B1B"
     }
-    val softFillHex = when (tier) {
-        StoreTier.GREEN -> "#ECFDF5"
-        StoreTier.AMBER -> "#FFFBEB"
-        StoreTier.RED -> "#FEF2F2"
+    val softFillHex = when {
+        isDealHighlight -> "#FFF1F2"
+        tier == StoreTier.GREEN -> "#ECFDF5"
+        tier == StoreTier.AMBER -> "#FFFBEB"
+        else -> "#FEF2F2"
     }
 
     val pillRect = RectF(
@@ -768,12 +925,11 @@ private fun createStorePillDrawable(
     )
     val corner = pillH / 2f
 
-    // Subtle Nomination Ring
-    if (hasNominationRing) {
+    if (hasNominationRing || isDealHighlight) {
         val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
             strokeWidth = 2.0f * density
-            color = android.graphics.Color.parseColor("#E11D48")
+            color = android.graphics.Color.parseColor(if (isDealHighlight) "#F59E0B" else "#E11D48")
         }
         canvas.drawRoundRect(
             RectF(
@@ -788,32 +944,31 @@ private fun createStorePillDrawable(
         )
     }
 
-    // Pill Background
     val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
-        color = if (isSelected) android.graphics.Color.parseColor("#18181B")
-        else android.graphics.Color.parseColor(softFillHex)
+        color = when {
+            isSelected && isDealHighlight -> android.graphics.Color.parseColor("#E11D48")
+            isSelected -> android.graphics.Color.parseColor("#18181B")
+            else -> android.graphics.Color.parseColor(softFillHex)
+        }
     }
     canvas.drawRoundRect(pillRect, corner, corner, bgPaint)
 
-    // Crisp Tier Border
     val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        strokeWidth = (if (isSelected) 2.2f else 1.6f) * density
+        strokeWidth = (if (isSelected || isDealHighlight) 2.2f else 1.6f) * density
         color = android.graphics.Color.parseColor(if (isSelected) "#E11D48" else tierHex)
     }
     canvas.drawRoundRect(pillRect, corner, corner, borderPaint)
 
-    // Tier indicator dot
     val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
-        color = android.graphics.Color.parseColor(tierHex)
+        color = android.graphics.Color.parseColor(if (isSelected && isDealHighlight) "#FBBF24" else tierHex)
     }
     val dotCx = pillRect.left + padH + dotRadius
     val centerY = pillRect.centerY()
     canvas.drawCircle(dotCx, centerY, dotRadius, dotPaint)
 
-    // Label Text
     val textX = dotCx + dotRadius + dotGap
     val fm = textPaint.fontMetrics
     val textY = centerY - (fm.ascent + fm.descent) / 2f

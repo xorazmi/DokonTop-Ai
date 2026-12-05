@@ -75,32 +75,32 @@ val DokonTypography = Typography(
         fontFamily = PlusJakartaFamily,
         fontWeight = FontWeight.ExtraBold,
         fontSize = 30.sp,
-        lineHeight = 36.sp,
-        letterSpacing = (-0.6).sp,
+        lineHeight = 40.sp,
+        letterSpacing = (-0.3).sp,
         fontFeatureSettings = "tnum"
     ),
     headlineMedium = TextStyle(
         fontFamily = PlusJakartaFamily,
         fontWeight = FontWeight.Bold,
         fontSize = 24.sp,
-        lineHeight = 30.sp,
-        letterSpacing = (-0.4).sp,
+        lineHeight = 32.sp,
+        letterSpacing = (-0.3).sp,
         fontFeatureSettings = "tnum"
     ),
     headlineSmall = TextStyle(
         fontFamily = PlusJakartaFamily,
         fontWeight = FontWeight.Bold,
         fontSize = 20.sp,
-        lineHeight = 26.sp,
-        letterSpacing = (-0.3).sp,
+        lineHeight = 28.sp,
+        letterSpacing = (-0.2).sp,
         fontFeatureSettings = "tnum"
     ),
     titleLarge = TextStyle(
         fontFamily = PlusJakartaFamily,
         fontWeight = FontWeight.Bold,
         fontSize = 18.sp,
-        lineHeight = 24.sp,
-        letterSpacing = (-0.2).sp,
+        lineHeight = 25.sp,
+        letterSpacing = (-0.1).sp,
         fontFeatureSettings = "tnum"
     ),
     titleMedium = TextStyle(
@@ -108,55 +108,63 @@ val DokonTypography = Typography(
         fontWeight = FontWeight.SemiBold,
         fontSize = 16.sp,
         lineHeight = 22.sp,
+        letterSpacing = 0.sp,
         fontFeatureSettings = "tnum"
     ),
     titleSmall = TextStyle(
         fontFamily = PlusJakartaFamily,
         fontWeight = FontWeight.SemiBold,
         fontSize = 14.sp,
-        lineHeight = 19.sp,
+        lineHeight = 20.sp,
+        letterSpacing = 0.1.sp,
         fontFeatureSettings = "tnum"
     ),
     bodyLarge = TextStyle(
-        fontFamily = InterFamily,
+        fontFamily = PlusJakartaFamily,
         fontWeight = FontWeight.Normal,
         fontSize = 15.sp,
         lineHeight = 22.sp,
+        letterSpacing = 0.15.sp,
         fontFeatureSettings = "tnum"
     ),
     bodyMedium = TextStyle(
-        fontFamily = InterFamily,
+        fontFamily = PlusJakartaFamily,
         fontWeight = FontWeight.Normal,
         fontSize = 14.sp,
         lineHeight = 20.sp,
+        letterSpacing = 0.15.sp,
         fontFeatureSettings = "tnum"
     ),
     bodySmall = TextStyle(
-        fontFamily = InterFamily,
+        fontFamily = PlusJakartaFamily,
         fontWeight = FontWeight.Normal,
         fontSize = 12.sp,
-        lineHeight = 16.sp,
+        lineHeight = 17.sp,
+        letterSpacing = 0.15.sp,
         fontFeatureSettings = "tnum"
     ),
     labelLarge = TextStyle(
         fontFamily = PlusJakartaFamily,
         fontWeight = FontWeight.SemiBold,
         fontSize = 14.sp,
-        lineHeight = 18.sp,
+        lineHeight = 19.sp,
+        letterSpacing = 0.15.sp,
         fontFeatureSettings = "tnum"
     ),
     labelMedium = TextStyle(
         fontFamily = PlusJakartaFamily,
         fontWeight = FontWeight.SemiBold,
         fontSize = 12.sp,
-        lineHeight = 16.sp,
+        lineHeight = 17.sp,
+        letterSpacing = 0.15.sp,
         fontFeatureSettings = "tnum"
     ),
     labelSmall = TextStyle(
-        fontFamily = InterFamily,
+        fontFamily = PlusJakartaFamily,
         fontWeight = FontWeight.Medium,
         fontSize = 11.sp,
-        lineHeight = 14.sp,
+        lineHeight = 15.sp,
+        letterSpacing = 0.15.sp,
         fontFeatureSettings = "tnum"
     )
 )

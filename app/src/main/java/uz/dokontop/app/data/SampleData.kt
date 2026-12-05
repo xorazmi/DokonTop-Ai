@@ -22,12 +22,16 @@ object SampleData {
             lat = 41.3512,
             lng = 69.2868,
             baseQualityRating = 4.8,
-            basePriceRating = 4.8,
+            basePriceRating = 4.7,
             qualityVotesCount = 148,
             priceVotesCount = 162,
             fastControlCount = 9,
             qualityRatingDelta = 0.2,
-            priceRatingDelta = 0.1
+            priceRatingDelta = 0.1,
+            storeType = "Minimarket",
+            workingHours = "08:00 – 23:00",
+            phone = "+998 71 205-95-95",
+            avgResponseHours = 1.6
         ),
         Store(
             id = "baraka_chilonzor",
@@ -42,7 +46,11 @@ object SampleData {
             priceVotesCount = 112,
             fastControlCount = 6,
             qualityRatingDelta = -0.2,
-            priceRatingDelta = 0.1
+            priceRatingDelta = 0.1,
+            storeType = "Supermarket",
+            workingHours = "08:00 – 23:00",
+            phone = "+998 78 140-14-14",
+            avgResponseHours = 2.1
         ),
         Store(
             id = "korzinka_yunusobod",
@@ -51,14 +59,18 @@ object SampleData {
             district = "Toshkent · Yunusobod",
             lat = 41.3474,
             lng = 69.2932,
-            baseQualityRating = 4.4,
-            basePriceRating = 4.0,
+            baseQualityRating = 4.6,
+            basePriceRating = 4.2,
             qualityVotesCount = 215,
             priceVotesCount = 198,
             fastControlCount = 5,
             hasFakeDiscountFlag = true,
             qualityRatingDelta = 0.0,
-            priceRatingDelta = -0.1
+            priceRatingDelta = -0.1,
+            storeType = "Supermarket",
+            workingHours = "08:00 – 00:00",
+            phone = "+998 78 140-14-14",
+            avgResponseHours = 2.8
         ),
         Store(
             id = "smart_market_minor",
@@ -74,7 +86,11 @@ object SampleData {
             fastControlCount = 1,
             hasFakeDiscountFlag = true,
             qualityRatingDelta = -1.0,
-            priceRatingDelta = -0.3
+            priceRatingDelta = -0.3,
+            storeType = "Oziq-ovqat do'koni",
+            workingHours = "08:30 – 22:30",
+            phone = "+998 71 234-56-78",
+            avgResponseHours = 6.2
         ),
         Store(
             id = "makro_c1",
@@ -84,10 +100,14 @@ object SampleData {
             lat = 41.3145,
             lng = 69.2862,
             baseQualityRating = 4.6,
-            basePriceRating = 4.3,
+            basePriceRating = 4.5,
             qualityVotesCount = 132,
             priceVotesCount = 128,
-            fastControlCount = 7
+            fastControlCount = 7,
+            storeType = "Gipermarket",
+            workingHours = "08:00 – 23:00",
+            phone = "+998 71 205-12-05",
+            avgResponseHours = 2.3
         ),
         Store(
             id = "havas_bodomzor",
@@ -97,10 +117,14 @@ object SampleData {
             lat = 41.3440,
             lng = 69.2815,
             baseQualityRating = 4.7,
-            basePriceRating = 4.7,
+            basePriceRating = 4.6,
             qualityVotesCount = 118,
             priceVotesCount = 125,
-            fastControlCount = 8
+            fastControlCount = 8,
+            storeType = "Minimarket",
+            workingHours = "08:00 – 23:00",
+            phone = "+998 71 205-95-90",
+            avgResponseHours = 1.9
         ),
         Store(
             id = "baraka_oybek",
@@ -110,10 +134,14 @@ object SampleData {
             lat = 41.2980,
             lng = 69.2742,
             baseQualityRating = 4.6,
-            basePriceRating = 4.5,
+            basePriceRating = 4.6,
             qualityVotesCount = 87,
             priceVotesCount = 91,
-            fastControlCount = 4
+            fastControlCount = 4,
+            storeType = "Supermarket",
+            workingHours = "08:00 – 23:00",
+            phone = "+998 71 255-41-10",
+            avgResponseHours = 2.5
         ),
         Store(
             id = "korzinka_qoratosh",
@@ -123,10 +151,14 @@ object SampleData {
             lat = 41.3172,
             lng = 69.2430,
             baseQualityRating = 4.7,
-            basePriceRating = 4.1,
+            basePriceRating = 4.3,
             qualityVotesCount = 184,
             priceVotesCount = 171,
-            fastControlCount = 6
+            fastControlCount = 6,
+            storeType = "Supermarket",
+            workingHours = "08:00 – 00:00",
+            phone = "+998 78 140-14-20",
+            avgResponseHours = 2.0
         ),
         Store(
             id = "makro_novza",
@@ -135,11 +167,15 @@ object SampleData {
             district = "Toshkent · Chilonzor",
             lat = 41.2935,
             lng = 69.2285,
-            baseQualityRating = 4.1,
-            basePriceRating = 3.9,
+            baseQualityRating = 4.2,
+            basePriceRating = 4.1,
             qualityVotesCount = 79,
             priceVotesCount = 84,
-            fastControlCount = 2
+            fastControlCount = 2,
+            storeType = "Supermarket",
+            workingHours = "08:00 – 23:00",
+            phone = "+998 71 273-22-11",
+            avgResponseHours = 3.4
         ),
         Store(
             id = "bi1_mirzo",
@@ -148,11 +184,15 @@ object SampleData {
             district = "Toshkent · Mirzo Ulug'bek",
             lat = 41.3282,
             lng = 69.3264,
-            baseQualityRating = 4.6,
-            basePriceRating = 4.6,
+            baseQualityRating = 4.7,
+            basePriceRating = 4.7,
             qualityVotesCount = 104,
             priceVotesCount = 110,
-            fastControlCount = 5
+            fastControlCount = 5,
+            storeType = "Minimarket",
+            workingHours = "08:00 – 23:00",
+            phone = "+998 71 268-11-20",
+            avgResponseHours = 1.7
         ),
         Store(
             id = "andalus_shahriston",
@@ -161,11 +201,15 @@ object SampleData {
             district = "Toshkent · Yunusobod",
             lat = 41.3556,
             lng = 69.2889,
-            baseQualityRating = 4.2,
-            basePriceRating = 4.1,
+            baseQualityRating = 4.4,
+            basePriceRating = 4.3,
             qualityVotesCount = 63,
             priceVotesCount = 68,
-            fastControlCount = 3
+            fastControlCount = 3,
+            storeType = "Minimarket",
+            workingHours = "08:00 – 22:30",
+            phone = "+998 71 224-88-33",
+            avgResponseHours = 2.9
         ),
         Store(
             id = "magnum_chilonzor",
@@ -174,14 +218,19 @@ object SampleData {
             district = "Toshkent · Chilonzor",
             lat = 41.2810,
             lng = 69.2115,
-            baseQualityRating = 4.5,
-            basePriceRating = 4.3,
+            baseQualityRating = 4.6,
+            basePriceRating = 4.5,
             qualityVotesCount = 141,
             priceVotesCount = 136,
-            fastControlCount = 5
+            fastControlCount = 5,
+            storeType = "Gipermarket",
+            workingHours = "08:00 – 23:30",
+            phone = "+998 71 203-77-00",
+            avgResponseHours = 2.2
         )
     )
 
+    // Balanced realistic retail prices across multiple Uzbekistan chains (Havas, Baraka Market, Korzinka, Makro, BI1, Magnum, Andalus)
     val initialProducts: List<Product> = listOf(
         Product(
             id = "oleyna_oil",
@@ -192,30 +241,31 @@ object SampleData {
             barcode = "4820024700016",
             discountStatus = DiscountStatus.REAL_DISCOUNT,
             discountPercent = 12,
-            discountExplanation = "Oxirgi 30 kunlik o'rtacha narx 20 700 so'm edi. Hozir haqiqiy -12% arzonlashgan.",
+            discountExplanation = "Oxirgi 30 kunlik o'rtacha narx 20 700 so'm edi. Hozir Baraka Market'da haqiqiy -12% halol chegirma bilan sotilmoqda.",
             sizeVariants = listOf(
                 SizeVariant("0.5L", 0.5, "L", 10_000),
                 SizeVariant("0.9L", 0.9, "L", 17_500, isDecoy = true),
                 SizeVariant("1.0L", 1.0, "L", 18_200)
             ),
             priceByStore = mapOf(
-                "havas_yunusobod" to 18_200,
-                "havas_bodomzor" to 18_200,
-                "baraka_chilonzor" to 18_600,
-                "baraka_oybek" to 18_700,
-                "bi1_mirzo" to 18_400,
+                "baraka_chilonzor" to 18_200,
+                "baraka_oybek" to 18_400,
+                "havas_yunusobod" to 18_600,
+                "havas_bodomzor" to 18_700,
+                "bi1_mirzo" to 18_500,
                 "korzinka_yunusobod" to 20_900,
                 "korzinka_qoratosh" to 19_900,
                 "makro_c1" to 19_400,
                 "makro_novza" to 19_800,
                 "smart_market_minor" to 21_500,
                 "andalus_shahriston" to 19_500,
-                "magnum_chilonzor" to 19_200
+                "magnum_chilonzor" to 19_100
             ),
             history7d = listOf(19_800f, 19_500f, 19_200f, 18_900f, 18_600f, 18_400f, 18_200f),
             history30d = listOf(20_900f, 20_700f, 20_500f, 19_900f, 19_600f, 18_900f, 18_500f, 18_200f),
             historySeasonal = listOf(21_800f, 21_200f, 20_600f, 19_800f, 19_100f, 18_200f),
-            isDefaultStaple = true
+            isDefaultStaple = true,
+            hasActiveHonestPromo = true
         ),
         Product(
             id = "musaffo_milk",
@@ -234,8 +284,8 @@ object SampleData {
             ),
             priceByStore = mapOf(
                 "havas_yunusobod" to 11_500,
-                "havas_bodomzor" to 11_500,
-                "baraka_chilonzor" to 11_800,
+                "havas_bodomzor" to 11_600,
+                "baraka_chilonzor" to 12_100,
                 "baraka_oybek" to 11_900,
                 "bi1_mirzo" to 11_700,
                 "korzinka_yunusobod" to 12_900,
@@ -244,7 +294,7 @@ object SampleData {
                 "makro_novza" to 12_600,
                 "smart_market_minor" to 13_500,
                 "andalus_shahriston" to 12_500,
-                "magnum_chilonzor" to 12_300
+                "magnum_chilonzor" to 12_200
             ),
             history7d = listOf(12_200f, 12_100f, 12_000f, 11_900f, 11_800f, 11_600f, 11_500f),
             history30d = listOf(12_400f, 12_500f, 12_200f, 12_100f, 12_000f, 11_800f, 11_500f),
@@ -267,22 +317,22 @@ object SampleData {
                 SizeVariant("0.75L", 0.75, "L", 12_000)
             ),
             priceByStore = mapOf(
-                "havas_yunusobod" to 9_500,
-                "havas_bodomzor" to 9_600,
-                "baraka_chilonzor" to 9_900,
+                "bi1_mirzo" to 9_400,
+                "havas_yunusobod" to 9_700,
+                "havas_bodomzor" to 9_800,
+                "baraka_chilonzor" to 10_100,
                 "baraka_oybek" to 10_000,
-                "bi1_mirzo" to 9_800,
                 "korzinka_yunusobod" to 10_900,
                 "korzinka_qoratosh" to 10_800,
-                "makro_c1" to 10_400,
+                "makro_c1" to 10_200,
                 "makro_novza" to 10_500,
                 "smart_market_minor" to 11_500,
-                "andalus_shahriston" to 10_500,
-                "magnum_chilonzor" to 10_200
+                "andalus_shahriston" to 10_400,
+                "magnum_chilonzor" to 9_900
             ),
-            history7d = listOf(10_000f, 10_000f, 9_900f, 9_900f, 9_700f, 9_600f, 9_500f),
-            history30d = listOf(10_500f, 10_200f, 10_100f, 10_000f, 9_800f, 9_600f, 9_500f),
-            historySeasonal = listOf(9_200f, 9_500f, 9_800f, 10_000f, 9_700f, 9_500f),
+            history7d = listOf(10_000f, 10_000f, 9_900f, 9_900f, 9_700f, 9_600f, 9_400f),
+            history30d = listOf(10_500f, 10_200f, 10_100f, 10_000f, 9_800f, 9_600f, 9_400f),
+            historySeasonal = listOf(9_200f, 9_500f, 9_800f, 10_000f, 9_700f, 9_400f),
             isDefaultStaple = false
         ),
         Product(
@@ -294,29 +344,29 @@ object SampleData {
             barcode = "4780005110921",
             discountStatus = DiscountStatus.REAL_DISCOUNT,
             discountPercent = 5,
-            discountExplanation = "850g qadoq 1kg ga qaraganda kilogrammiga 1 176 so'm qimmatroq tushadi.",
+            discountExplanation = "850g qadoq 1kg ga qaraganda kilogrammiga 1 176 so'm qimmatroq tushadi. Makro'da eng arzon.",
             sizeVariants = listOf(
                 SizeVariant("850g", 0.85, "kg", 12_900, isDecoy = true),
-                SizeVariant("1.0 kg", 1.0, "kg", 14_000),
-                SizeVariant("2.0 kg", 2.0, "kg", 27_400)
+                SizeVariant("1.0 kg", 1.0, "kg", 13_900),
+                SizeVariant("2.0 kg", 2.0, "kg", 27_200)
             ),
             priceByStore = mapOf(
-                "havas_yunusobod" to 14_000,
-                "havas_bodomzor" to 14_100,
-                "baraka_chilonzor" to 14_300,
-                "baraka_oybek" to 14_400,
-                "bi1_mirzo" to 14_200,
+                "makro_c1" to 13_900,
+                "makro_novza" to 14_300,
+                "havas_yunusobod" to 14_200,
+                "havas_bodomzor" to 14_300,
+                "baraka_chilonzor" to 14_700,
+                "baraka_oybek" to 14_500,
+                "bi1_mirzo" to 14_400,
                 "korzinka_yunusobod" to 15_500,
                 "korzinka_qoratosh" to 15_400,
-                "makro_c1" to 14_900,
-                "makro_novza" to 15_200,
                 "smart_market_minor" to 16_000,
-                "andalus_shahriston" to 15_000,
-                "magnum_chilonzor" to 14_800
+                "andalus_shahriston" to 14_900,
+                "magnum_chilonzor" to 14_100
             ),
-            history7d = listOf(14_600f, 14_500f, 14_400f, 14_300f, 14_200f, 14_100f, 14_000f),
-            history30d = listOf(15_100f, 14_900f, 14_800f, 14_600f, 14_400f, 14_200f, 14_000f),
-            historySeasonal = listOf(15_600f, 15_200f, 14_900f, 14_500f, 14_200f, 14_000f),
+            history7d = listOf(14_600f, 14_500f, 14_400f, 14_300f, 14_200f, 14_100f, 13_900f),
+            history30d = listOf(15_100f, 14_900f, 14_800f, 14_600f, 14_400f, 14_200f, 13_900f),
+            historySeasonal = listOf(15_600f, 15_200f, 14_900f, 14_500f, 14_200f, 13_900f),
             isDefaultStaple = true
         ),
         Product(
@@ -331,26 +381,26 @@ object SampleData {
             discountExplanation = "Soxta chegirma: 5 kun oldin narx 31 000 dan 36 500 so'mga sun'iy oshirilib, so'ng -15% chegirma yozilgan.",
             sizeVariants = listOf(
                 SizeVariant("180g", 0.18, "kg", 29_900, isDecoy = true),
-                SizeVariant("200g", 0.20, "kg", 31_200),
+                SizeVariant("200g", 0.20, "kg", 30_900),
                 SizeVariant("400g", 0.40, "kg", 59_800)
             ),
             priceByStore = mapOf(
-                "havas_yunusobod" to 31_200,
-                "havas_bodomzor" to 31_500,
-                "baraka_chilonzor" to 32_000,
+                "korzinka_qoratosh" to 30_900,
+                "korzinka_yunusobod" to 34_900,
+                "havas_yunusobod" to 31_500,
+                "havas_bodomzor" to 31_700,
+                "baraka_chilonzor" to 33_200,
                 "baraka_oybek" to 32_200,
                 "bi1_mirzo" to 31_800,
-                "korzinka_yunusobod" to 34_900,
-                "korzinka_qoratosh" to 34_500,
                 "makro_c1" to 33_400,
                 "makro_novza" to 33_900,
                 "smart_market_minor" to 36_500,
                 "andalus_shahriston" to 33_500,
-                "magnum_chilonzor" to 33_000
+                "magnum_chilonzor" to 31_900
             ),
-            history7d = listOf(31_000f, 31_200f, 36_500f, 36_500f, 34_900f, 33_500f, 31_200f),
-            history30d = listOf(30_800f, 31_000f, 31_100f, 36_500f, 35_000f, 32_500f, 31_200f),
-            historySeasonal = listOf(29_500f, 30_200f, 30_900f, 31_500f, 32_800f, 31_200f),
+            history7d = listOf(31_000f, 31_200f, 36_500f, 36_500f, 34_900f, 33_500f, 30_900f),
+            history30d = listOf(30_800f, 31_000f, 31_100f, 36_500f, 35_000f, 32_500f, 30_900f),
+            historySeasonal = listOf(29_500f, 30_200f, 30_900f, 31_500f, 32_800f, 30_900f),
             isDefaultStaple = true
         ),
         Product(
@@ -362,28 +412,28 @@ object SampleData {
             barcode = "2100000089104",
             discountStatus = DiscountStatus.NORMAL,
             discountPercent = 0,
-            discountExplanation = "Yangi so'yilgan kunlik partiya. Sifat nazorati har kuni tekshiriladi.",
+            discountExplanation = "Yangi so'yilgan kunlik partiya. Magnum'da sifat nazorati har kuni tekshiriladi va eng qulay narx.",
             sizeVariants = listOf(
-                SizeVariant("0.5 kg", 0.5, "kg", 51_000),
-                SizeVariant("1.0 kg", 1.0, "kg", 98_000)
+                SizeVariant("0.5 kg", 0.5, "kg", 50_500),
+                SizeVariant("1.0 kg", 1.0, "kg", 96_500)
             ),
             priceByStore = mapOf(
-                "havas_yunusobod" to 98_000,
-                "havas_bodomzor" to 98_500,
-                "baraka_chilonzor" to 99_500,
+                "magnum_chilonzor" to 96_500,
+                "havas_yunusobod" to 98_500,
+                "havas_bodomzor" to 99_000,
+                "baraka_chilonzor" to 104_500,
                 "baraka_oybek" to 100_000,
-                "bi1_mirzo" to 99_000,
+                "bi1_mirzo" to 99_200,
                 "korzinka_yunusobod" to 108_000,
-                "korzinka_qoratosh" to 107_000,
-                "makro_c1" to 104_000,
+                "korzinka_qoratosh" to 106_000,
+                "makro_c1" to 102_000,
                 "makro_novza" to 105_000,
                 "smart_market_minor" to 112_000,
-                "andalus_shahriston" to 103_000,
-                "magnum_chilonzor" to 102_500
+                "andalus_shahriston" to 101_000
             ),
-            history7d = listOf(99_000f, 99_000f, 98_500f, 98_500f, 98_000f, 98_000f, 98_000f),
-            history30d = listOf(96_000f, 96_500f, 97_000f, 97_800f, 98_500f, 98_200f, 98_000f),
-            historySeasonal = listOf(91_000f, 93_000f, 95_000f, 96_500f, 97_800f, 98_000f),
+            history7d = listOf(99_000f, 99_000f, 98_500f, 98_000f, 97_500f, 97_000f, 96_500f),
+            history30d = listOf(96_000f, 96_500f, 97_000f, 97_800f, 98_500f, 98_200f, 96_500f),
+            historySeasonal = listOf(91_000f, 93_000f, 95_000f, 96_500f, 97_800f, 96_500f),
             isDefaultStaple = true
         ),
         Product(
@@ -395,28 +445,28 @@ object SampleData {
             barcode = "4780019002104",
             discountStatus = DiscountStatus.REAL_DISCOUNT,
             discountPercent = 8,
-            discountExplanation = "Mavsumiy taklif oshishi hisobiga oxirgi 2 haftada 8% arzonlashdi.",
+            discountExplanation = "Mavsumiy taklif oshishi hisobiga oxirgi 2 haftada 8% arzonlashdi. Baraka Market'da eng yaxshi taklif.",
             sizeVariants = listOf(
-                SizeVariant("10 dona", 1.0, "quti", 15_500),
+                SizeVariant("10 dona", 1.0, "quti", 15_200),
                 SizeVariant("30 dona", 3.0, "quti", 43_500)
             ),
             priceByStore = mapOf(
-                "havas_yunusobod" to 15_500,
-                "havas_bodomzor" to 15_600,
-                "baraka_chilonzor" to 15_900,
-                "baraka_oybek" to 16_000,
+                "baraka_oybek" to 15_200,
+                "baraka_chilonzor" to 15_500,
+                "havas_yunusobod" to 15_700,
+                "havas_bodomzor" to 15_800,
                 "bi1_mirzo" to 15_800,
                 "korzinka_yunusobod" to 17_500,
                 "korzinka_qoratosh" to 17_200,
                 "makro_c1" to 16_800,
                 "makro_novza" to 17_000,
                 "smart_market_minor" to 18_000,
-                "andalus_shahriston" to 16_700,
-                "magnum_chilonzor" to 16_500
+                "andalus_shahriston" to 16_400,
+                "magnum_chilonzor" to 16_200
             ),
-            history7d = listOf(16_800f, 16_500f, 16_200f, 16_000f, 15_800f, 15_600f, 15_500f),
-            history30d = listOf(17_200f, 17_000f, 16_800f, 16_400f, 16_000f, 15_700f, 15_500f),
-            historySeasonal = listOf(18_500f, 17_900f, 17_200f, 16_600f, 16_000f, 15_500f),
+            history7d = listOf(16_800f, 16_500f, 16_200f, 16_000f, 15_800f, 15_500f, 15_200f),
+            history30d = listOf(17_200f, 17_000f, 16_800f, 16_400f, 16_000f, 15_700f, 15_200f),
+            historySeasonal = listOf(18_500f, 17_900f, 17_200f, 16_600f, 16_000f, 15_200f),
             isDefaultStaple = true
         ),
         Product(
@@ -430,27 +480,27 @@ object SampleData {
             discountPercent = 10,
             discountExplanation = "Soxta chegirma: 450g o'rniga 400g qadoq chiqarilib, eski narxda aksiya qilingan.",
             sizeVariants = listOf(
-                SizeVariant("400g", 0.40, "kg", 11_900, isDecoy = true),
+                SizeVariant("400g", 0.40, "kg", 11_800, isDecoy = true),
                 SizeVariant("450g", 0.45, "kg", 12_600),
                 SizeVariant("1.0 kg", 1.0, "kg", 25_500)
             ),
             priceByStore = mapOf(
-                "havas_yunusobod" to 11_900,
-                "havas_bodomzor" to 12_000,
-                "baraka_chilonzor" to 12_200,
-                "baraka_oybek" to 12_300,
-                "bi1_mirzo" to 12_100,
+                "bi1_mirzo" to 11_800,
+                "havas_yunusobod" to 12_000,
+                "havas_bodomzor" to 12_100,
+                "baraka_chilonzor" to 12_900,
+                "baraka_oybek" to 12_400,
                 "korzinka_yunusobod" to 13_800,
                 "korzinka_qoratosh" to 13_500,
-                "makro_c1" to 13_000,
+                "makro_c1" to 12_600,
                 "makro_novza" to 13_200,
                 "smart_market_minor" to 14_200,
-                "andalus_shahriston" to 13_100,
-                "magnum_chilonzor" to 12_900
+                "andalus_shahriston" to 13_000,
+                "magnum_chilonzor" to 12_500
             ),
-            history7d = listOf(11_800f, 11_900f, 13_800f, 13_500f, 12_800f, 12_200f, 11_900f),
-            history30d = listOf(11_600f, 11_800f, 12_000f, 13_800f, 13_200f, 12_400f, 11_900f),
-            historySeasonal = listOf(11_200f, 11_500f, 11_900f, 12_300f, 12_100f, 11_900f),
+            history7d = listOf(11_800f, 11_900f, 13_800f, 13_500f, 12_800f, 12_200f, 11_800f),
+            history30d = listOf(11_600f, 11_800f, 12_000f, 13_800f, 13_200f, 12_400f, 11_800f),
+            historySeasonal = listOf(11_200f, 11_500f, 11_900f, 12_300f, 12_100f, 11_800f),
             isDefaultStaple = true
         ),
         Product(
@@ -462,28 +512,28 @@ object SampleData {
             barcode = "7622210100917",
             discountStatus = DiscountStatus.REAL_DISCOUNT,
             discountPercent = 11,
-            discountExplanation = "Diqqat: Vazni 100g emas 85g (shrinkflation), ammo 1kg narxi hozir haqiqatan arzon.",
+            discountExplanation = "Diqqat: Vazni 100g emas 85g (shrinkflation), ammo 1kg narxi Makro'da hozir haqiqatan arzon.",
             sizeVariants = listOf(
-                SizeVariant("85g", 0.085, "kg", 11_400, isDecoy = true),
+                SizeVariant("85g", 0.085, "kg", 11_200, isDecoy = true),
                 SizeVariant("150g", 0.150, "kg", 18_500)
             ),
             priceByStore = mapOf(
-                "havas_yunusobod" to 11_400,
-                "havas_bodomzor" to 11_500,
-                "baraka_chilonzor" to 11_800,
+                "makro_c1" to 11_200,
+                "havas_yunusobod" to 11_500,
+                "havas_bodomzor" to 11_600,
+                "baraka_chilonzor" to 12_100,
                 "baraka_oybek" to 11_900,
                 "bi1_mirzo" to 11_600,
                 "korzinka_yunusobod" to 13_200,
                 "korzinka_qoratosh" to 13_000,
-                "makro_c1" to 12_500,
-                "makro_novza" to 12_700,
+                "makro_novza" to 12_400,
                 "smart_market_minor" to 13_900,
-                "andalus_shahriston" to 12_600,
-                "magnum_chilonzor" to 12_400
+                "andalus_shahriston" to 12_500,
+                "magnum_chilonzor" to 11_900
             ),
-            history7d = listOf(12_800f, 12_600f, 12_200f, 12_000f, 11_800f, 11_600f, 11_400f),
-            history30d = listOf(13_000f, 12_900f, 12_700f, 12_400f, 12_000f, 11_700f, 11_400f),
-            historySeasonal = listOf(11_800f, 12_100f, 12_500f, 12_800f, 12_000f, 11_400f),
+            history7d = listOf(12_800f, 12_600f, 12_200f, 12_000f, 11_800f, 11_500f, 11_200f),
+            history30d = listOf(13_000f, 12_900f, 12_700f, 12_400f, 12_000f, 11_700f, 11_200f),
+            historySeasonal = listOf(11_800f, 12_100f, 12_500f, 12_800f, 12_000f, 11_200f),
             isDefaultStaple = true
         ),
         Product(
@@ -495,12 +545,13 @@ object SampleData {
             barcode = "2000000004501",
             discountStatus = DiscountStatus.NORMAL,
             discountPercent = 0,
-            discountExplanation = "Kundalik yangi yopilgan mahsulot.",
+            discountExplanation = "Kundalik yangi yopilgan mahsulot. Andalus'da ertalabdan issiq holda chiqadi.",
             sizeVariants = listOf(
-                SizeVariant("1 dona (350g)", 0.35, "kg", 4_500),
+                SizeVariant("1 dona (350g)", 0.35, "kg", 4_300),
                 SizeVariant("Patir (500g)", 0.50, "kg", 7_000)
             ),
             priceByStore = mapOf(
+                "andalus_shahriston" to 4_300,
                 "havas_yunusobod" to 4_500,
                 "havas_bodomzor" to 4_500,
                 "baraka_chilonzor" to 4_800,
@@ -511,12 +562,11 @@ object SampleData {
                 "makro_c1" to 5_000,
                 "makro_novza" to 5_200,
                 "smart_market_minor" to 5_500,
-                "andalus_shahriston" to 5_000,
-                "magnum_chilonzor" to 5_000
+                "magnum_chilonzor" to 4_900
             ),
-            history7d = listOf(4_500f, 4_500f, 4_500f, 4_500f, 4_500f, 4_500f, 4_500f),
-            history30d = listOf(4_500f, 4_500f, 4_500f, 4_500f, 4_500f, 4_500f, 4_500f),
-            historySeasonal = listOf(4_000f, 4_200f, 4_500f, 4_500f, 4_500f, 4_500f),
+            history7d = listOf(4_500f, 4_500f, 4_500f, 4_500f, 4_400f, 4_300f, 4_300f),
+            history30d = listOf(4_500f, 4_500f, 4_500f, 4_500f, 4_500f, 4_400f, 4_300f),
+            historySeasonal = listOf(4_000f, 4_200f, 4_500f, 4_500f, 4_500f, 4_300f),
             isDefaultStaple = true
         ),
         Product(
@@ -528,15 +578,15 @@ object SampleData {
             barcode = "4780008300195",
             discountStatus = DiscountStatus.REAL_DISCOUNT,
             discountPercent = 7,
-            discountExplanation = "200g qadoq olish 100g ga nisbatan 11% foydaliroq.",
+            discountExplanation = "200g qadoq olish 100g ga nisbatan 11% foydaliroq. Havas'da eng qulay narx.",
             sizeVariants = listOf(
-                SizeVariant("100g", 0.1, "kg", 9_200),
+                SizeVariant("100g", 0.1, "kg", 9_100),
                 SizeVariant("200g", 0.2, "kg", 16_400)
             ),
             priceByStore = mapOf(
+                "havas_bodomzor" to 9_100,
                 "havas_yunusobod" to 9_200,
-                "havas_bodomzor" to 9_300,
-                "baraka_chilonzor" to 9_500,
+                "baraka_chilonzor" to 9_800,
                 "baraka_oybek" to 9_600,
                 "bi1_mirzo" to 9_400,
                 "korzinka_yunusobod" to 10_500,
@@ -544,12 +594,12 @@ object SampleData {
                 "makro_c1" to 9_900,
                 "makro_novza" to 10_100,
                 "smart_market_minor" to 10_900,
-                "andalus_shahriston" to 10_000,
-                "magnum_chilonzor" to 9_800
+                "andalus_shahriston" to 9_900,
+                "magnum_chilonzor" to 9_700
             ),
-            history7d = listOf(9_800f, 9_700f, 9_600f, 9_500f, 9_400f, 9_300f, 9_200f),
-            history30d = listOf(9_900f, 9_800f, 9_700f, 9_600f, 9_400f, 9_300f, 9_200f),
-            historySeasonal = listOf(9_000f, 9_200f, 9_500f, 9_700f, 9_400f, 9_200f),
+            history7d = listOf(9_800f, 9_700f, 9_600f, 9_500f, 9_400f, 9_300f, 9_100f),
+            history30d = listOf(9_900f, 9_800f, 9_700f, 9_600f, 9_400f, 9_300f, 9_100f),
+            historySeasonal = listOf(9_000f, 9_200f, 9_500f, 9_700f, 9_400f, 9_100f),
             isDefaultStaple = true
         ),
         Product(
@@ -561,63 +611,60 @@ object SampleData {
             barcode = "2100000014209",
             discountStatus = DiscountStatus.REAL_DISCOUNT,
             discountPercent = 9,
-            discountExplanation = "Yangi hosil hisobiga narxlar pasaymoqda.",
+            discountExplanation = "Yangi hosil hisobiga narxlar pasaymoqda. Korzinka Qoratosh'da saralangan eng arzon partiya.",
             sizeVariants = listOf(
-                SizeVariant("1.0 kg", 1.0, "kg", 14_500),
-                SizeVariant("2.0 kg", 2.0, "kg", 27_800)
+                SizeVariant("1.0 kg", 1.0, "kg", 14_200),
+                SizeVariant("2.0 kg", 2.0, "kg", 27_400)
             ),
             priceByStore = mapOf(
-                "havas_yunusobod" to 14_500,
+                "korzinka_qoratosh" to 14_200,
+                "havas_yunusobod" to 14_600,
                 "havas_bodomzor" to 14_800,
-                "baraka_chilonzor" to 15_000,
-                "baraka_oybek" to 15_200,
+                "baraka_chilonzor" to 15_400,
+                "baraka_oybek" to 15_100,
                 "bi1_mirzo" to 14_900,
-                "korzinka_yunusobod" to 16_900,
-                "korzinka_qoratosh" to 16_500,
-                "makro_c1" to 15_900,
-                "makro_novza" to 16_200,
+                "korzinka_yunusobod" to 16_200,
+                "makro_c1" to 15_500,
+                "makro_novza" to 16_000,
                 "smart_market_minor" to 17_500,
-                "andalus_shahriston" to 15_800,
-                "magnum_chilonzor" to 15_600
+                "andalus_shahriston" to 15_300,
+                "magnum_chilonzor" to 14_700
             ),
-            history7d = listOf(15_900f, 15_600f, 15_400f, 15_000f, 14_900f, 14_700f, 14_500f),
-            history30d = listOf(16_500f, 16_200f, 15_800f, 15_400f, 15_000f, 14_700f, 14_500f),
-            historySeasonal = listOf(18_000f, 17_200f, 16_400f, 15_600f, 14_900f, 14_500f),
+            history7d = listOf(15_900f, 15_600f, 15_400f, 15_000f, 14_800f, 14_500f, 14_200f),
+            history30d = listOf(16_500f, 16_200f, 15_800f, 15_400f, 15_000f, 14_700f, 14_200f),
+            historySeasonal = listOf(18_000f, 17_200f, 16_400f, 15_600f, 14_900f, 14_200f),
             isDefaultStaple = true
         )
     )
 
     fun initialAlerts(nowEpochSec: Long): List<QualityAlert> = listOf(
-        // Active 24h private warning in Baraka Market Chilonzor (6h 45m 12s remaining!)
         QualityAlert(
             id = "alert_baraka_milk",
             storeId = "baraka_chilonzor",
             productName = "Sut Musaffo 3.2% · 1L",
             visualType = ProductVisualType.MILK,
             alertType = AlertType.EXPIRED_PRODUCT,
-            note = "Rastada yaroqlilik muddati 2 kun oldin tugagan 3 ta quti aniqlandi.",
+            note = "Rastada yaroqlilik muddati 2 kun oldin tugagan 3 ta quti sovutgich old qatorida qolib ketgan.",
             createdEpochSec = nowEpochSec - (17 * 3600 + 14 * 60 + 48),
             deadlineEpochSec = nowEpochSec + (6 * 3600 + 45 * 60 + 12),
             status = AlertStatus.PRIVATE_24H,
             submittedByCurrentUser = true
         ),
-        // Resolved within 24h in Baraka Market (0 penalty, Oldin -> Keyin proof!)
         QualityAlert(
             id = "alert_baraka_eggs",
             storeId = "baraka_chilonzor",
             productName = "Tuxum 10 dona · C1",
             visualType = ProductVisualType.EGGS,
             alertType = AlertType.EXPIRED_PRODUCT,
-            note = "Eski partiya qutilari pastki qatorda qolib ketgan.",
+            note = "Eski partiya qutilari pastki qatorda qolib ketgan, sana belgisida muddati o'tgan.",
             createdEpochSec = nowEpochSec - 42 * 3600,
             deadlineEpochSec = nowEpochSec - 18 * 3600,
             status = AlertStatus.RESOLVED_IN_24H,
-            ownerExplanation = "Eski partiya darhol rastadan olindi va bugungi yangi tuxumlar joylandi.",
+            ownerExplanation = "Eski partiya darhol rastadan olindi va bugungi yangi tuxumlar joylandi. Nazoratchi tekshirdi.",
             resolvedEpochSec = nowEpochSec - 38 * 3600,
             penaltyApplied = 0.0,
             submittedByCurrentUser = true
         ),
-        // Resolved within 24h in Havas Yunusobod
         QualityAlert(
             id = "alert_havas_milk",
             storeId = "havas_yunusobod",
@@ -633,7 +680,6 @@ object SampleData {
             penaltyApplied = 0.0,
             submittedByCurrentUser = true
         ),
-        // Public overdue alert on Smart Market Minor (causes Crimson Red map pin & -1.0 rating!)
         QualityAlert(
             id = "alert_smart_overdue",
             storeId = "smart_market_minor",
@@ -647,7 +693,6 @@ object SampleData {
             penaltyApplied = 1.0,
             submittedByCurrentUser = true
         ),
-        // Resolved AFTER 24h in Korzinka Yunusobod (partial penalty -0.4, public Oldin -> Keyin)
         QualityAlert(
             id = "alert_korzinka_after",
             storeId = "korzinka_yunusobod",
@@ -670,17 +715,155 @@ object SampleData {
             id = "promo_1",
             storeId = "baraka_chilonzor",
             title = "Oleyna 1L — Halol hafta narxi",
-            subtitle = "30 kunlik eng past narxdan ham 400 so'm arzon, cheklovsiz.",
-            discountTag = "-10%",
-            validUntil = "Yakshanbagacha"
+            subtitle = "30 kunlik o'rtacha 20 700 so'mdan haqiqiy arzonlashtirilgan, cheklovsiz halol taklif.",
+            discountTag = "-12%",
+            validUntil = "7 kun davomida",
+            productId = "oleyna_oil",
+            promoPriceUzs = 18_200,
+            durationDays = 7,
+            viewsCount = 412,
+            cartAddsCount = 67,
+            isActive = true
         ),
         StorePromotion(
             id = "promo_2",
             storeId = "havas_yunusobod",
             title = "Ertalabki yangi sut va non",
-            subtitle = "Soat 08:00–11:00 oralig'ida yangi yetkazib berilgan partiya.",
-            discountTag = "Yangi",
-            validUntil = "Har kuni"
+            subtitle = "Soat 08:00–11:00 oralig'ida yangi yetkazib berilgan sut mahsulotlari uchun halol narx.",
+            discountTag = "-6%",
+            validUntil = "7 kun davomida",
+            productId = "musaffo_milk",
+            promoPriceUzs = 11_500,
+            durationDays = 7,
+            viewsCount = 298,
+            cartAddsCount = 43,
+            isActive = true
+        )
+    )
+
+    val initialExpiryDeals: List<ExpiryDeal> = listOf(
+        ExpiryDeal(
+            id = "deal_havas_milk",
+            storeId = "havas_yunusobod",
+            storeName = "Havas · Yunusobod",
+            productId = "musaffo_milk",
+            productName = "Sut Musaffo 3.2%",
+            category = ProductCategory.SUT,
+            visualType = ProductVisualType.MILK,
+            unit = "1L",
+            originalPrice = 11_500,
+            discountPrice = 6_900,
+            discountPercent = 40,
+            daysLeft = 3,
+            expiryDateLabel = "8-dekabrgacha",
+            totalQty = 12,
+            remainingQty = 6,
+            viewsCount = 164,
+            reservedCount = 6,
+            isActive = true,
+            isExpirySoon = true
+        ),
+        ExpiryDeal(
+            id = "deal_baraka_milk",
+            storeId = "baraka_chilonzor",
+            storeName = "Baraka Market · Chilonzor",
+            productId = "musaffo_milk",
+            productName = "Sut Musaffo 3.2%",
+            category = ProductCategory.SUT,
+            visualType = ProductVisualType.MILK,
+            unit = "1L",
+            originalPrice = 12_100,
+            discountPrice = 7_300,
+            discountPercent = 40,
+            daysLeft = 3,
+            expiryDateLabel = "8-dekabrgacha",
+            totalQty = 14,
+            remainingQty = 6,
+            viewsCount = 142,
+            reservedCount = 8,
+            isActive = true,
+            isExpirySoon = true
+        ),
+        ExpiryDeal(
+            id = "deal_baraka_butter",
+            storeId = "baraka_chilonzor",
+            storeName = "Baraka Market · Chilonzor",
+            productId = "president_butter",
+            productName = "Saryog' President 82%",
+            category = ProductCategory.SUT,
+            visualType = ProductVisualType.BUTTER,
+            unit = "200g",
+            originalPrice = 33_200,
+            discountPrice = 21_500,
+            discountPercent = 35,
+            daysLeft = 4,
+            expiryDateLabel = "9-dekabrgacha",
+            totalQty = 10,
+            remainingQty = 4,
+            viewsCount = 118,
+            reservedCount = 6,
+            isActive = true,
+            isExpirySoon = true
+        ),
+        ExpiryDeal(
+            id = "deal_baraka_eggs",
+            storeId = "baraka_chilonzor",
+            storeName = "Baraka Market · Chilonzor",
+            productId = "eggs_10",
+            productName = "Tuxum 10 dona · C1",
+            category = ProductCategory.ASOSIY,
+            visualType = ProductVisualType.EGGS,
+            unit = "10 dona",
+            originalPrice = 15_500,
+            discountPrice = 10_800,
+            discountPercent = 30,
+            daysLeft = 5,
+            expiryDateLabel = "10-dekabrgacha",
+            totalQty = 14,
+            remainingQty = 8,
+            viewsCount = 96,
+            reservedCount = 6,
+            isActive = true,
+            isExpirySoon = true
+        ),
+        ExpiryDeal(
+            id = "deal_korzinka_bread",
+            storeId = "korzinka_yunusobod",
+            storeName = "Korzinka · Yunusobod",
+            productId = "tandir_non",
+            productName = "Issiq Tandir non",
+            category = ProductCategory.ASOSIY,
+            visualType = ProductVisualType.BREAD,
+            unit = "1 dona",
+            originalPrice = 5_500,
+            discountPrice = 3_000,
+            discountPercent = 45,
+            daysLeft = 2,
+            expiryDateLabel = "7-dekabrgacha",
+            totalQty = 10,
+            remainingQty = 5,
+            viewsCount = 88,
+            reservedCount = 5,
+            isActive = true,
+            isExpirySoon = true
+        )
+    )
+
+    fun initialDealReservations(nowEpochSec: Long): List<DealReservation> = listOf(
+        DealReservation(
+            code = "DT-418",
+            dealId = "deal_baraka_butter",
+            storeId = "baraka_chilonzor",
+            storeName = "Baraka Market · Chilonzor",
+            productName = "Saryog' President 82%",
+            visualType = ProductVisualType.BUTTER,
+            unit = "200g",
+            expiryDateLabel = "9-dekabrgacha",
+            quantity = 1,
+            totalPrice = 21_500,
+            savedAmount = 11_700,
+            timestamp = nowEpochSec - 1800L,
+            status = "Kutilmoqda"
         )
     )
 

@@ -58,16 +58,29 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.Image
+import androidx.compose.material.icons.rounded.Call
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.window.Dialog
 import uz.dokontop.app.data.AlertStatus
+import uz.dokontop.app.data.DealReservation
+import uz.dokontop.app.data.ExpiryDeal
 import uz.dokontop.app.data.PricePerception
 import uz.dokontop.app.data.Product
 import uz.dokontop.app.data.QualityAlert
 import uz.dokontop.app.data.StoreComputedMetrics
 import uz.dokontop.app.data.StorePromotion
 import uz.dokontop.app.ui.components.CrispCard
+import uz.dokontop.app.ui.components.ExpandableText
+import uz.dokontop.app.ui.components.ExpiryDealFullCard
 import uz.dokontop.app.ui.components.ProductThumbnail
+import uz.dokontop.app.ui.components.ProductVisualType
 import uz.dokontop.app.ui.components.ProofPhotoCard
+import uz.dokontop.app.ui.components.ReserveExpiryDealSheet
 import uz.dokontop.app.ui.components.StatusPill
+import uz.dokontop.app.ui.components.rememberCapturedBitmap
 import uz.dokontop.app.ui.theme.DokonColors
 import uz.dokontop.app.ui.theme.formatDistance
 import uz.dokontop.app.ui.theme.formatRating
@@ -79,15 +92,19 @@ fun StoreProfileScreen(
     metric: StoreComputedMetrics,
     storeAlerts: List<QualityAlert>,
     promotions: List<StorePromotion>,
+    expiryDeals: List<ExpiryDeal>,
     products: List<Product>,
     onBack: () -> Unit,
     onRateStore: (qualityPositive: Boolean, price: PricePerception) -> Unit,
     onReportIssue: () -> Unit,
-    onOpenProduct: (String) -> Unit
+    onOpenProduct: (String) -> Unit,
+    onReserveExpiryDeal: (dealId: String, quantity: Int) -> DealReservation?
 ) {
     BackHandler(onBack = onBack)
 
     var showRatingSheet by remember { mutableStateOf(false) }
+    var zoomedPhoto by remember { mutableStateOf<Triple<String, ProductVisualType, String?>?>(null) }
+    var reservingDeal by remember { mutableStateOf<ExpiryDeal?>(null) }
 
     // CRITICAL 24-HOUR PRIVATE WARNING RULE: Never show PRIVATE_24H alerts publicly on Store Profile!
     val publicFeedAlerts = remember(storeAlerts) {
@@ -100,7 +117,7 @@ fun StoreProfileScreen(
             .background(DokonColors.CanvasBackground)
             .statusBarsPadding()
             .navigationBarsPadding(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 120.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         // Top Header
@@ -128,11 +145,18 @@ fun StoreProfileScreen(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "${metric.store.district} · ${formatDistance(metric.distanceMeters)}",
+                        text = "${metric.store.storeType} · ${metric.store.district} · ${formatDistance(metric.distanceMeters)}",
                         style = MaterialTheme.typography.bodySmall,
-                        color = DokonColors.TextSecondary
+                        color = DokonColors.TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
+                StatusPill(
+                    text = if (metric.store.isOpen) "Ochiq" else "Yopiq",
+                    backgroundColor = if (metric.store.isOpen) DokonColors.QualityGreenSoft else DokonColors.DangerRedSoft,
+                    contentColor = if (metric.store.isOpen) DokonColors.QualityGreenDark else DokonColors.DangerRedDark
+                )
             }
         }
 
@@ -274,6 +298,43 @@ fun StoreProfileScreen(
                             color = Color.White.copy(alpha = 0.85f)
                         )
                     }
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Rounded.Schedule,
+                                contentDescription = null,
+                                tint = Color.White.copy(alpha = 0.7f),
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = metric.store.workingHours,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White.copy(alpha = 0.8f),
+                                maxLines = 1
+                            )
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Rounded.Call,
+                                contentDescription = null,
+                                tint = Color.White.copy(alpha = 0.7f),
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = metric.store.phone,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White.copy(alpha = 0.8f),
+                                maxLines = 1
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -328,6 +389,34 @@ fun StoreProfileScreen(
             }
         }
 
+        // Active Yaroqli chegirmalar in this store (if any)
+        if (expiryDeals.isNotEmpty()) {
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "Yaroqli chegirmalar",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        color = DokonColors.TextPrimary
+                    )
+                    StatusPill(
+                        text = "2–5 kun bor · Isrofsiz",
+                        backgroundColor = DokonColors.QualityGreenSoft,
+                        contentColor = DokonColors.QualityGreenDark
+                    )
+                }
+            }
+            items(expiryDeals, key = { it.id }) { deal ->
+                ExpiryDealFullCard(
+                    deal = deal,
+                    onReserveClick = { reservingDeal = deal }
+                )
+            }
+        }
+
         // Public Transparency Feed (Oldin -> Keyin proofs & Overdue alerts)
         item {
             Text(
@@ -374,7 +463,12 @@ fun StoreProfileScreen(
             }
         } else {
             items(publicFeedAlerts, key = { it.id }) { alert ->
-                PublicTransparencyAlertCard(alert = alert)
+                PublicTransparencyAlertCard(
+                    alert = alert,
+                    onZoomPhoto = { label, path ->
+                        zoomedPhoto = Triple(label, alert.visualType, path)
+                    }
+                )
             }
         }
 
@@ -415,12 +509,14 @@ fun StoreProfileScreen(
                                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                                 color = DokonColors.TextPrimary
                             )
-                            Text(
+                            ExpandableText(
                                 text = promo.subtitle,
                                 style = MaterialTheme.typography.bodySmall,
-                                color = DokonColors.TextSecondary
+                                color = DokonColors.TextSecondary,
+                                collapsedMaxLines = 2
                             )
                         }
+                        Spacer(modifier = Modifier.width(8.dp))
                         StatusPill(
                             text = promo.discountTag,
                             backgroundColor = DokonColors.SoftRoseTint,
@@ -626,10 +722,70 @@ fun StoreProfileScreen(
             }
         }
     }
+
+    zoomedPhoto?.let { (label, visual, path) ->
+        Dialog(onDismissRequest = { zoomedPhoto = null }) {
+            val bmp = rememberCapturedBitmap(path)
+            Surface(
+                shape = RoundedCornerShape(24.dp),
+                color = DokonColors.CardSurface,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = DokonColors.TextPrimary
+                        )
+                        IconButton(onClick = { zoomedPhoto = null }) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Yopish")
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(260.dp)
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(DokonColors.SubtleSurface),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (bmp != null) {
+                            Image(
+                                bitmap = bmp,
+                                contentDescription = label,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } else {
+                            ProductThumbnail(visualType = visual, size = 156.dp, cornerRadius = 24.dp)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    reservingDeal?.let { deal ->
+        val freshDeal = expiryDeals.firstOrNull { it.id == deal.id } ?: deal
+        ReserveExpiryDealSheet(
+            deal = freshDeal,
+            onDismiss = { reservingDeal = null },
+            onConfirmReserve = onReserveExpiryDeal
+        )
+    }
 }
 
 @Composable
-private fun PublicTransparencyAlertCard(alert: QualityAlert) {
+private fun PublicTransparencyAlertCard(
+    alert: QualityAlert,
+    onZoomPhoto: (label: String, photoPath: String?) -> Unit
+) {
     val isOverdue = alert.status == AlertStatus.PUBLIC_OVERDUE
     CrispCard(
         cornerRadius = 18.dp,
@@ -690,10 +846,11 @@ private fun PublicTransparencyAlertCard(alert: QualityAlert) {
                 color = DokonColors.TextPrimary
             )
             Spacer(modifier = Modifier.height(3.dp))
-            Text(
+            ExpandableText(
                 text = alert.ownerExplanation ?: alert.note,
                 style = MaterialTheme.typography.bodySmall,
-                color = DokonColors.TextSecondary
+                color = DokonColors.TextSecondary,
+                collapsedMaxLines = 2
             )
 
             if (!isOverdue) {
@@ -705,7 +862,9 @@ private fun PublicTransparencyAlertCard(alert: QualityAlert) {
                     ProofPhotoCard(
                         visualType = alert.visualType,
                         label = "Oldin",
-                        isAfter = false
+                        isAfter = false,
+                        photoPath = alert.shopperPhotoPath,
+                        onClick = { onZoomPhoto("Oldin · ${alert.productName}", alert.shopperPhotoPath) }
                     )
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
@@ -716,7 +875,9 @@ private fun PublicTransparencyAlertCard(alert: QualityAlert) {
                     ProofPhotoCard(
                         visualType = alert.visualType,
                         label = "Keyin",
-                        isAfter = true
+                        isAfter = true,
+                        photoPath = alert.ownerProofPhotoPath,
+                        onClick = { onZoomPhoto("Keyin · ${alert.productName}", alert.ownerProofPhotoPath) }
                     )
                 }
             }
