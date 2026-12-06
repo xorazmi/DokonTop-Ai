@@ -36,6 +36,7 @@ import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.LocationOn
+import androidx.compose.material.icons.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.ShoppingBasket
 import androidx.compose.material.icons.rounded.ThumbDown
@@ -89,8 +90,11 @@ import uz.dokontop.app.ui.components.MyReservationsModalSheet
 import uz.dokontop.app.ui.components.OfflineCacheStrip
 import uz.dokontop.app.ui.components.ProductThumbnail
 import uz.dokontop.app.ui.components.ProductVisualType
+import uz.dokontop.app.ui.components.ReceiptArchiveAndBudgetSheet
 import uz.dokontop.app.ui.components.ReserveExpiryDealSheet
 import uz.dokontop.app.ui.components.SegmentedPillSwitch
+import uz.dokontop.app.ui.components.ShopperNasiyaSheet
+import uz.dokontop.app.ui.components.SmartNotificationsSheet
 import uz.dokontop.app.ui.components.StatusPill
 import uz.dokontop.app.ui.components.productPalette
 import uz.dokontop.app.ui.theme.DokonColors
@@ -118,6 +122,9 @@ fun HomeScreen(
     onOpenStore: (String) -> Unit,
     onOpenMapWithExpiryDeals: () -> Unit,
     onReserveExpiryDeal: (dealId: String, quantity: Int) -> DealReservation?,
+    onMarkAllNotificationsRead: () -> Unit,
+    onConfirmNasiya: (String) -> Unit,
+    onDisputeNasiya: (String, String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     var searchQuery by remember { mutableStateOf("") }
@@ -126,6 +133,8 @@ fun HomeScreen(
     var heroRange by remember { mutableStateOf(TimeRange.DAYS_7) }
     var showDistrictSheet by remember { mutableStateOf(false) }
     var showNotificationsSheet by remember { mutableStateOf(false) }
+    var showBudgetArchiveSheet by remember { mutableStateOf(false) }
+    var showShopperNasiyaSheet by remember { mutableStateOf(false) }
     var reservingDeal by remember { mutableStateOf<ExpiryDeal?>(null) }
     var showMyReservationsSheet by remember { mutableStateOf(false) }
 
@@ -235,7 +244,7 @@ fun HomeScreen(
                             tint = DokonColors.TextPrimary,
                             modifier = Modifier.size(22.dp)
                         )
-                        if (uiState.priceAlerts.isNotEmpty()) {
+                        if (uiState.smartNotifications.any { it.isUnread }) {
                             Box(
                                 modifier = Modifier
                                     .align(Alignment.TopEnd)
@@ -307,6 +316,61 @@ fun HomeScreen(
                             )
                         }
                     }
+                }
+            }
+        }
+
+        // 2b. Compact Oylik ro'zg'or & Cheklar Arxivi Pill
+        item {
+            Surface(
+                onClick = { showBudgetArchiveSheet = true },
+                shape = RoundedCornerShape(16.dp),
+                color = DokonColors.CardSurface,
+                border = BorderStroke(1.dp, DokonColors.CardBorder),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("home_monthly_budget_pill")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(30.dp)
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(DokonColors.SoftRoseTint),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ReceiptLong,
+                                contentDescription = null,
+                                tint = DokonColors.BrandRose,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text(
+                            text = "Oylik ro'zg'or: ${formatSom(uiState.monthlyExpense.totalSpentUzs)} →",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
+                            color = DokonColors.TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    StatusPill(
+                        text = "${uiState.scannedReceipts.size} ta chek",
+                        backgroundColor = DokonColors.QualityGreenSoft,
+                        contentColor = DokonColors.QualityGreenDark
+                    )
                 }
             }
         }
@@ -756,57 +820,30 @@ fun HomeScreen(
     }
 
     if (showNotificationsSheet) {
-        ModalBottomSheet(
-            onDismissRequest = { showNotificationsSheet = false },
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-            containerColor = DokonColors.CardSurface
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Text(
-                    text = "Bildirishnomalar",
-                    style = MaterialTheme.typography.titleLarge,
-                    color = DokonColors.TextPrimary
-                )
-                CrispCard(
-                    cornerRadius = 14.dp,
-                    containerColor = DokonColors.QualityGreenSoft,
-                    borderColor = DokonColors.QualityGreenBorder
-                ) {
-                    Column(modifier = Modifier.padding(14.dp)) {
-                        Text(
-                            text = "Sifat nazorati faol",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = DokonColors.QualityGreenDark
-                        )
-                        Text(
-                            text = "Havas · Yunusobod sizning oxirgi ogohlantirishingizni 24 soat ichida hal qildi.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = DokonColors.QualityGreenDark
-                        )
-                    }
-                }
-                CrispCard(cornerRadius = 14.dp) {
-                    Column(modifier = Modifier.padding(14.dp)) {
-                        Text(
-                            text = "Price Alert: ${uiState.priceAlerts.size} ta mahsulot kuzatilmoqda",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = DokonColors.TextPrimary
-                        )
-                        Text(
-                            text = "Kungaboqar yog'i Oleyna 18 200 so'mga tushdi — maqsad narxga yaqin!",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = DokonColors.TextSecondary
-                        )
-                    }
-                }
-                Spacer(modifier = Modifier.height(20.dp))
-            }
-        }
+        SmartNotificationsSheet(
+            notifications = uiState.smartNotifications,
+            onDismiss = { showNotificationsSheet = false },
+            onMarkAllRead = onMarkAllNotificationsRead,
+            onOpenNasiya = { showShopperNasiyaSheet = true },
+            onOpenProduct = onOpenProduct,
+            onOpenExpiryDealsMap = onOpenMapWithExpiryDeals
+        )
+    }
+
+    if (showShopperNasiyaSheet) {
+        ShopperNasiyaSheet(
+            records = uiState.nasiyaRecords.filter { it.isCurrentShopper },
+            onDismiss = { showShopperNasiyaSheet = false },
+            onConfirm = onConfirmNasiya,
+            onDispute = onDisputeNasiya
+        )
+    }
+
+    if (showBudgetArchiveSheet) {
+        ReceiptArchiveAndBudgetSheet(
+            receipts = uiState.scannedReceipts,
+            onDismiss = { showBudgetArchiveSheet = false }
+        )
     }
 
     reservingDeal?.let { deal ->

@@ -3,13 +3,24 @@
     android:height="48dp"
     android:viewportWidth="48"
     android:viewportHeight="48">
+    <!-- Tea box top flap -->
     <path
-        android:fillColor="#059669"
-        android:pathData="M13,12h22v26c0,1.66 -1.34,3 -3,3H16c-1.66,0 -3,-1.34 -3,-3V12z" />
+        android:fillColor="#047857"
+        android:pathData="M10,12l6,-5h16l6,5H10z" />
+    <!-- Tea box front -->
     <path
-        android:fillColor="#34D399"
-        android:pathData="M15,15h18v10H15z" />
+        android:fillColor="#10B981"
+        android:pathData="M10,12h28v27c0,2.2 -1.8,4 -4,4H14c-2.2,0 -4,-1.8 -4,-4V12z" />
+    <!-- White badge oval -->
     <path
         android:fillColor="#ECFDF5"
-        android:pathData="M24,20c3.5,0 6,3.5 6,7.5c0,2.5 -2.5,4.5 -6,4.5s-6,-2 -6,-4.5C18,23.5 20.5,20 24,20z" />
+        android:pathData="M24,18c6.1,0 11,4.3 11,9.5S30.1,37 24,37s-11,-4.3 -11,-9.5S17.9,18 24,18z" />
+    <!-- Fresh green tea leaf -->
+    <path
+        android:fillColor="#059669"
+        android:pathData="M18.5,31.5c0,-6.5 4.8,-10.5 11.5,-10.5c0,6.5 -4.8,10.5 -11.5,10.5z" />
+    <!-- Leaf vein -->
+    <path
+        android:fillColor="#A7F3D0"
+        android:pathData="M20.2,30.2l7.6,-7.6l1,1l-7.6,7.6z" />
 </vector>

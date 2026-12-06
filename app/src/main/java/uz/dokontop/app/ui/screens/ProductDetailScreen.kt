@@ -65,6 +65,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import uz.dokontop.app.data.DiscountStatus
+import uz.dokontop.app.data.HealthPreferences
 import uz.dokontop.app.data.PriceAlertRule
 import uz.dokontop.app.data.Product
 import uz.dokontop.app.data.StoreComputedMetrics
@@ -72,6 +73,7 @@ import uz.dokontop.app.data.TimeRange
 import uz.dokontop.app.ui.components.CrispCard
 import uz.dokontop.app.ui.components.ExpandableText
 import uz.dokontop.app.ui.components.HeroBezierChart
+import uz.dokontop.app.ui.components.ProductHealthAnalysisCard
 import uz.dokontop.app.ui.components.ProductThumbnail
 import uz.dokontop.app.ui.components.StatusPill
 import uz.dokontop.app.ui.theme.DokonColors
@@ -85,9 +87,12 @@ fun ProductDetailScreen(
     product: Product,
     storeMetrics: List<StoreComputedMetrics>,
     isFavorite: Boolean,
+    isWatched: Boolean,
+    healthPreferences: HealthPreferences,
     activePriceAlert: PriceAlertRule?,
     onBack: () -> Unit,
     onToggleFavorite: () -> Unit,
+    onToggleWatch: () -> Unit,
     onAddToCart: () -> Unit,
     onSavePriceAlert: (Int) -> Unit,
     onRemovePriceAlert: () -> Unit,
@@ -152,6 +157,35 @@ fun ProductDetailScreen(
                     overflow = TextOverflow.Ellipsis
                 )
                 Surface(
+                    onClick = onToggleWatch,
+                    shape = CircleShape,
+                    color = if (isWatched) DokonColors.SoftRoseTint else DokonColors.CardSurface,
+                    border = BorderStroke(
+                        1.dp,
+                        if (isWatched) DokonColors.BrandRose else DokonColors.CardBorder
+                    ),
+                    modifier = Modifier.testTag("product_watch_bell_button")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = if (isWatched) Icons.Rounded.NotificationsActive else Icons.Outlined.Notifications,
+                            contentDescription = "Narx kuzatish",
+                            tint = if (isWatched) DokonColors.BrandRose else DokonColors.TextPrimary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text(
+                            text = if (isWatched) "Kuzatuvda" else "Kuzatish",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                            color = if (isWatched) DokonColors.BrandRose else DokonColors.TextPrimary
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.width(6.dp))
+                Surface(
                     onClick = { showPriceAlertSheet = true },
                     shape = CircleShape,
                     color = if (activePriceAlert != null) DokonColors.JetBlack else DokonColors.CardSurface,
@@ -161,23 +195,12 @@ fun ProductDetailScreen(
                     ),
                     modifier = Modifier.testTag("price_alert_toggle_button")
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = if (activePriceAlert != null) "Faol" else "Price Alert",
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                            color = if (activePriceAlert != null) Color.White else DokonColors.TextPrimary
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Icon(
-                            imageVector = if (activePriceAlert != null) Icons.Rounded.NotificationsActive else Icons.Outlined.Notifications,
-                            contentDescription = "Narx eslatmasi",
-                            tint = if (activePriceAlert != null) DokonColors.SoftCoral else DokonColors.TextPrimary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
+                    Text(
+                        text = if (activePriceAlert != null) "Maqsad ✓" else "Maqsad",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                        color = if (activePriceAlert != null) Color.White else DokonColors.TextPrimary,
+                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 9.dp)
+                    )
                 }
             }
         }
@@ -339,6 +362,14 @@ fun ProductDetailScreen(
                     }
                 }
             }
+        }
+
+        // 2.5 Sog'liq Pasporti Tahlili Card (Personalized Ingredients, Sugar, Children, E-codes)
+        item {
+            ProductHealthAnalysisCard(
+                product = product,
+                preferences = healthPreferences
+            )
         }
 
         // 3. Fair Unit & Decoy Pricing Calculator Card (#ECFDF5 soft emerald tint)

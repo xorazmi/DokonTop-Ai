@@ -61,6 +61,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.delay
 import uz.dokontop.app.data.DokonTopViewModel
 import uz.dokontop.app.data.MapFilter
+import uz.dokontop.app.data.PricePerception
 import uz.dokontop.app.data.ScannerMode
 import uz.dokontop.app.ui.components.MinimalScanViewfinderIcon
 import uz.dokontop.app.ui.screens.BusinessCabinetScreen
@@ -155,6 +156,9 @@ fun DokonTopApp(
                 ) {
                     viewModel.computeNeighborhoodDemand(activeMetric.store.id, uiState)
                 }
+                val expiringBatches = remember(activeMetric.store.id) {
+                    viewModel.getExpiringBatchReminders(activeMetric.store.id)
+                }
                 BusinessCabinetScreen(
                     uiState = uiState,
                     activeStoreMetric = activeMetric,
@@ -162,6 +166,7 @@ fun DokonTopApp(
                     benchmarks = benchmarks,
                     storeRoiStats = storeRoiStats,
                     neighborhoodDemand = neighborhoodDemand,
+                    expiringBatches = expiringBatches,
                     onSwitchToShopperMode = { viewModel.setBusinessMode(false) },
                     onSelectBusinessStore = { viewModel.selectBusinessStore(it) },
                     onResolveAlert = { alertId, explanation, photoPath ->
@@ -196,6 +201,15 @@ fun DokonTopApp(
                     },
                     onCompleteDealReservation = { code ->
                         viewModel.completeDealReservation(code)
+                    },
+                    onAddNasiyaRecord = { storeId, customerName, customerPhone, isCurrentShopper, itemsSummary, amount, dueDays ->
+                        viewModel.addNasiyaRecord(storeId, customerName, customerPhone, isCurrentShopper, itemsSummary, amount, dueDays)
+                    },
+                    onSendNasiyaReminder = { recordId ->
+                        viewModel.sendPoliteNasiyaReminder(recordId)
+                    },
+                    onMarkNasiyaPaid = { recordId ->
+                        viewModel.markNasiyaPaid(recordId)
                     }
                 )
             }
@@ -231,7 +245,10 @@ fun DokonTopApp(
                         },
                         onReserveExpiryDeal = { dealId, quantity ->
                             viewModel.reserveExpiryDeal(dealId, quantity)
-                        }
+                        },
+                        onMarkAllNotificationsRead = { viewModel.markAllNotificationsRead() },
+                        onConfirmNasiya = { viewModel.confirmNasiyaByShopper(it) },
+                        onDisputeNasiya = { id, reason -> viewModel.disputeNasiyaByShopper(id, reason) }
                     )
                 }
 
@@ -283,7 +300,10 @@ fun DokonTopApp(
                         uiState = uiState,
                         onRemovePriceAlert = { viewModel.removePriceAlert(it) },
                         onOpenCartOilam = { currentTab = ShopperTab.CART },
-                        onOpenBusinessCabinet = { viewModel.setBusinessMode(true) }
+                        onOpenBusinessCabinet = { viewModel.setBusinessMode(true) },
+                        onUpdateHealthPreferences = { viewModel.updateHealthPreferences(it) },
+                        onConfirmNasiya = { viewModel.confirmNasiyaByShopper(it) },
+                        onDisputeNasiya = { id, reason -> viewModel.disputeNasiyaByShopper(id, reason) }
                     )
                 }
             }
@@ -310,9 +330,12 @@ fun DokonTopApp(
                             product = product,
                             storeMetrics = storeMetrics,
                             isFavorite = product.id in uiState.favoriteProductIds,
+                            isWatched = product.id in uiState.watchedProductIds,
+                            healthPreferences = uiState.healthPreferences,
                             activePriceAlert = uiState.priceAlerts.firstOrNull { it.productId == product.id },
                             onBack = { overlayStack.removeAt(overlayStack.lastIndex) },
                             onToggleFavorite = { viewModel.toggleFavoriteProduct(product.id) },
+                            onToggleWatch = { viewModel.toggleWatchProduct(product.id) },
                             onAddToCart = { viewModel.addToCart(product.id) },
                             onSavePriceAlert = { target -> viewModel.upsertPriceAlert(product.id, target) },
                             onRemovePriceAlert = { viewModel.removePriceAlert(product.id) },
@@ -354,6 +377,9 @@ fun DokonTopApp(
                             },
                             onReserveExpiryDeal = { dealId, quantity ->
                                 viewModel.reserveExpiryDeal(dealId, quantity)
+                            },
+                            onReportNoReceipt = { note ->
+                                viewModel.reportNoReceipt(metric.store.id, note)
                             }
                         )
                     }
@@ -377,12 +403,22 @@ fun DokonTopApp(
                         preselectedStoreId = topOverlay.preselectedStoreId,
                         storeMetrics = storeMetrics,
                         products = uiState.products,
+                        healthPreferences = uiState.healthPreferences,
                         onClose = { overlayStack.removeAt(overlayStack.lastIndex) },
                         onSubmitReport = { storeId, productName, visual, alertType, note, photoPath ->
                             viewModel.submitQualityReport(storeId, productName, visual, alertType, note, photoPath)
                         },
                         onLogSoliqReceipt = { storeId, total, saved ->
                             viewModel.logSoliqQrReceipt(storeId, total, saved)
+                        },
+                        onLogDetailedReceipt = { storeId, fiscalId, items, saved ->
+                            viewModel.logDetailedSoliqReceipt(storeId, fiscalId, items, saved)
+                        },
+                        onSilentRateStore = { storeId, isGood ->
+                            viewModel.submitStoreRating(storeId, isGood, PricePerception.ORTACHA, isQrVerified = true)
+                        },
+                        onReportNoReceipt = { storeId, note ->
+                            viewModel.reportNoReceipt(storeId, note)
                         },
                         onOpenProduct = { productId ->
                             overlayStack.removeAt(overlayStack.lastIndex)

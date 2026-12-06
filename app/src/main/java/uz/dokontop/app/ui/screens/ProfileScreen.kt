@@ -54,18 +54,27 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.material.icons.outlined.Book
+import androidx.compose.material.icons.outlined.ReceiptLong
 import uz.dokontop.app.data.AlertStatus
 import uz.dokontop.app.data.DokonTopUiState
+import uz.dokontop.app.data.HealthPreferences
+import uz.dokontop.app.data.NasiyaStatus
 import uz.dokontop.app.ui.components.CrispCard
+import uz.dokontop.app.ui.components.HealthPassportSettingsCard
 import uz.dokontop.app.ui.components.MyReservationsModalSheet
 import uz.dokontop.app.ui.components.OfflineCacheStrip
 import uz.dokontop.app.ui.components.PairedCategoryBarChart
+import uz.dokontop.app.ui.components.ReceiptArchiveAndBudgetSheet
+import uz.dokontop.app.ui.components.ShopperNasiyaSheet
 import uz.dokontop.app.ui.components.StatusPill
 import uz.dokontop.app.ui.theme.DokonColors
 import uz.dokontop.app.ui.theme.formatCountdown
 import uz.dokontop.app.ui.theme.formatSom
 
 private enum class ProfileSheetType {
+    MY_NASIYA,
+    RECEIPT_ARCHIVE,
     MY_RESERVATIONS,
     PRICE_ALERTS,
     MY_REPORTS,
@@ -80,6 +89,9 @@ fun ProfileScreen(
     onRemovePriceAlert: (String) -> Unit,
     onOpenCartOilam: () -> Unit,
     onOpenBusinessCabinet: () -> Unit,
+    onUpdateHealthPreferences: (HealthPreferences) -> Unit,
+    onConfirmNasiya: (String) -> Unit,
+    onDisputeNasiya: (String, String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     var activeSheet by remember { mutableStateOf<ProfileSheetType?>(null) }
@@ -163,7 +175,7 @@ fun ProfileScreen(
         item {
             CrispCard(
                 cornerRadius = 22.dp,
-                onClick = { activeSheet = ProfileSheetType.EXPENSE_BREAKDOWN },
+                onClick = { activeSheet = ProfileSheetType.RECEIPT_ARCHIVE },
                 modifier = Modifier.testTag("monthly_report_card")
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
@@ -253,10 +265,45 @@ fun ProfileScreen(
             }
         }
 
+        // 2.5 Sog'liq Pasporti Interactive Toggle Card
+        item {
+            HealthPassportSettingsCard(
+                preferences = uiState.healthPreferences,
+                onUpdate = onUpdateHealthPreferences
+            )
+        }
+
         // 3. Clean Grouped Menu Card
         item {
             CrispCard(cornerRadius = 20.dp) {
                 Column(modifier = Modifier.fillMaxWidth()) {
+                    val myNasiyas = uiState.nasiyaRecords.filter { it.isCurrentShopper }
+                    val activeNasiyaCount = myNasiyas.count { it.status != NasiyaStatus.PAID }
+                    val myTrust = myNasiyas.maxOfOrNull { it.trustScore } ?: 94
+                    ProfileMenuRow(
+                        icon = Icons.Outlined.Book,
+                        title = "Mening nasiyalarim · Ishonch: $myTrust ball",
+                        trailingText = if (activeNasiyaCount > 0) "$activeNasiyaCount faol" else "0 faol",
+                        isBadgePill = activeNasiyaCount > 0,
+                        isRosePill = activeNasiyaCount > 0,
+                        onClick = { activeSheet = ProfileSheetType.MY_NASIYA },
+                        testTag = "menu_my_nasiya"
+                    )
+                    HorizontalDivider(
+                        color = DokonColors.CardBorder.copy(alpha = 0.7f),
+                        modifier = Modifier.padding(horizontal = 16.dp)
+                    )
+                    ProfileMenuRow(
+                        icon = Icons.Outlined.ReceiptLong,
+                        title = "Ro'zg'or byudjeti va Cheklar arxivi",
+                        trailingText = "${uiState.scannedReceipts.size} ta chek",
+                        onClick = { activeSheet = ProfileSheetType.RECEIPT_ARCHIVE },
+                        testTag = "menu_receipt_archive"
+                    )
+                    HorizontalDivider(
+                        color = DokonColors.CardBorder.copy(alpha = 0.7f),
+                        modifier = Modifier.padding(horizontal = 16.dp)
+                    )
                     val activeReservationsCount = uiState.dealReservations.count { !it.isCompleted }
                     ProfileMenuRow(
                         icon = Icons.Outlined.ConfirmationNumber,
@@ -386,6 +433,22 @@ fun ProfileScreen(
     }
 
     // Profile Interactive Sheets
+    if (activeSheet == ProfileSheetType.MY_NASIYA) {
+        ShopperNasiyaSheet(
+            records = uiState.nasiyaRecords,
+            onDismiss = { activeSheet = null },
+            onConfirm = onConfirmNasiya,
+            onDispute = onDisputeNasiya
+        )
+    }
+
+    if (activeSheet == ProfileSheetType.RECEIPT_ARCHIVE) {
+        ReceiptArchiveAndBudgetSheet(
+            receipts = uiState.scannedReceipts,
+            onDismiss = { activeSheet = null }
+        )
+    }
+
     if (activeSheet == ProfileSheetType.MY_RESERVATIONS) {
         MyReservationsModalSheet(
             reservations = uiState.dealReservations,
@@ -393,7 +456,11 @@ fun ProfileScreen(
         )
     }
 
-    activeSheet?.takeIf { it != ProfileSheetType.MY_RESERVATIONS }?.let { sheet ->
+    activeSheet?.takeIf {
+        it != ProfileSheetType.MY_RESERVATIONS &&
+            it != ProfileSheetType.MY_NASIYA &&
+            it != ProfileSheetType.RECEIPT_ARCHIVE
+    }?.let { sheet ->
         ModalBottomSheet(
             onDismissRequest = { activeSheet = null },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -406,7 +473,9 @@ fun ProfileScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 when (sheet) {
-                    ProfileSheetType.MY_RESERVATIONS -> Unit
+                    ProfileSheetType.MY_RESERVATIONS,
+                    ProfileSheetType.MY_NASIYA,
+                    ProfileSheetType.RECEIPT_ARCHIVE -> Unit
                     ProfileSheetType.PRICE_ALERTS -> {
                         Text(
                             text = "Kuzatilayotgan narxlar",

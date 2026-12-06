@@ -26,7 +26,11 @@ data class CachedAppSnapshot(
     val totalSpentUzs: Int,
     val totalSavedUzs: Int,
     val expiryDeals: List<ExpiryDeal>?,
-    val dealReservations: List<DealReservation>?
+    val dealReservations: List<DealReservation>?,
+    val nasiyaRecords: List<NasiyaRecord>?,
+    val healthPreferences: HealthPreferences?,
+    val scannedReceipts: List<ScannedReceipt>?,
+    val watchedProductIds: Set<String>?
 )
 
 class OfflineCacheStore(private val context: Context) {
@@ -43,6 +47,10 @@ class OfflineCacheStore(private val context: Context) {
         val TOTAL_SAVED = intPreferencesKey("total_saved_uzs")
         val EXPIRY_DEALS_JSON = stringPreferencesKey("expiry_deals_json")
         val DEAL_RESERVATIONS_JSON = stringPreferencesKey("deal_reservations_json")
+        val NASIYA_JSON = stringPreferencesKey("nasiya_records_json")
+        val HEALTH_PREFS_JSON = stringPreferencesKey("health_prefs_json")
+        val RECEIPTS_JSON = stringPreferencesKey("scanned_receipts_json")
+        val WATCHED_PRODUCTS_JSON = stringPreferencesKey("watched_products_json")
     }
 
     suspend fun loadOrNull(): CachedAppSnapshot? {
@@ -51,8 +59,8 @@ class OfflineCacheStore(private val context: Context) {
             val lastSync = prefs[Keys.LAST_SYNC] ?: return null
             val points = prefs[Keys.USER_POINTS] ?: 1240
             val district = prefs[Keys.DISTRICT] ?: "Toshkent · Yunusobod"
-            val spent = prefs[Keys.TOTAL_SPENT] ?: 1_420_000
-            val saved = prefs[Keys.TOTAL_SAVED] ?: 145_000
+            val spent = prefs[Keys.TOTAL_SPENT] ?: 223_700
+            val saved = prefs[Keys.TOTAL_SAVED] ?: 34_800
 
             val cart = parseCart(prefs[Keys.CART_JSON]) ?: SampleData.initialCart
             val favorites = parseStringSet(prefs[Keys.FAVORITES_JSON]) ?: SampleData.initialFavorites
@@ -60,6 +68,10 @@ class OfflineCacheStore(private val context: Context) {
             val family = parseFamily(prefs[Keys.FAMILY_JSON]) ?: SampleData.initialFamilyMembers
             val expiryDeals = parseExpiryDeals(prefs[Keys.EXPIRY_DEALS_JSON])
             val reservations = parseDealReservations(prefs[Keys.DEAL_RESERVATIONS_JSON])
+            val nasiya = parseNasiyaRecords(prefs[Keys.NASIYA_JSON])
+            val healthPrefs = parseHealthPreferences(prefs[Keys.HEALTH_PREFS_JSON])
+            val receipts = parseScannedReceipts(prefs[Keys.RECEIPTS_JSON])
+            val watched = parseStringSet(prefs[Keys.WATCHED_PRODUCTS_JSON])
 
             CachedAppSnapshot(
                 userPoints = points,
@@ -72,7 +84,11 @@ class OfflineCacheStore(private val context: Context) {
                 totalSpentUzs = spent,
                 totalSavedUzs = saved,
                 expiryDeals = expiryDeals,
-                dealReservations = reservations
+                dealReservations = reservations,
+                nasiyaRecords = nasiya,
+                healthPreferences = healthPrefs,
+                scannedReceipts = receipts,
+                watchedProductIds = watched
             )
         } catch (_: Exception) {
             null
@@ -94,6 +110,10 @@ class OfflineCacheStore(private val context: Context) {
                 prefs[Keys.TOTAL_SAVED] = state.monthlyExpense.totalSavedUzs
                 prefs[Keys.EXPIRY_DEALS_JSON] = serializeExpiryDeals(state.expiryDeals)
                 prefs[Keys.DEAL_RESERVATIONS_JSON] = serializeDealReservations(state.dealReservations)
+                prefs[Keys.NASIYA_JSON] = serializeNasiyaRecords(state.nasiyaRecords)
+                prefs[Keys.HEALTH_PREFS_JSON] = serializeHealthPreferences(state.healthPreferences)
+                prefs[Keys.RECEIPTS_JSON] = serializeScannedReceipts(state.scannedReceipts)
+                prefs[Keys.WATCHED_PRODUCTS_JSON] = serializeStringSet(state.watchedProductIds)
             }
         } catch (_: Exception) {
             // Keep UI responsive even if disk write is temporarily unavailable
@@ -302,6 +322,143 @@ class OfflineCacheStore(private val context: Context) {
                 savedAmount = o.optInt("saved", 4_000),
                 timestamp = o.optLong("ts", System.currentTimeMillis() / 1000L),
                 status = o.optString("status", "Kutilmoqda")
+            )
+        }
+    }
+
+    private fun serializeNasiyaRecords(records: List<NasiyaRecord>): String {
+        val arr = JSONArray()
+        records.forEach { n ->
+            arr.put(
+                JSONObject()
+                    .put("id", n.id)
+                    .put("storeId", n.storeId)
+                    .put("storeName", n.storeName)
+                    .put("customerName", n.customerName)
+                    .put("customerPhone", n.customerPhone)
+                    .put("isShopper", n.isCurrentShopper)
+                    .put("items", n.itemsSummary)
+                    .put("amount", n.amount)
+                    .put("created", n.createdDateLabel)
+                    .put("due", n.dueDateLabel)
+                    .put("days", n.daysUntilDue)
+                    .put("status", n.status.name)
+                    .put("remSent", n.reminderSent)
+                    .put("trust", n.trustScore)
+                    .put("dispute", n.disputeNote ?: "")
+            )
+        }
+        return arr.toString()
+    }
+
+    private fun parseNasiyaRecords(raw: String?): List<NasiyaRecord>? {
+        if (raw.isNullOrBlank()) return null
+        val arr = JSONArray(raw)
+        if (arr.length() == 0) return null
+        return List(arr.length()) { i ->
+            val o = arr.getJSONObject(i)
+            val status = runCatching { NasiyaStatus.valueOf(o.optString("status", "ACTIVE")) }
+                .getOrDefault(NasiyaStatus.ACTIVE)
+            val dispute = o.optString("dispute", "").ifBlank { null }
+            NasiyaRecord(
+                id = o.getString("id"),
+                storeId = o.getString("storeId"),
+                storeName = o.getString("storeName"),
+                customerName = o.getString("customerName"),
+                customerPhone = o.optString("customerPhone", ""),
+                isCurrentShopper = o.optBoolean("isShopper", false),
+                itemsSummary = o.optString("items", ""),
+                amount = o.optInt("amount", 0),
+                createdDateLabel = o.optString("created", "Bugun"),
+                dueDateLabel = o.optString("due", "3 kun qoldi"),
+                daysUntilDue = o.optInt("days", 3),
+                status = status,
+                reminderSent = o.optBoolean("remSent", false),
+                trustScore = o.optInt("trust", 94),
+                disputeNote = dispute
+            )
+        }
+    }
+
+    private fun serializeHealthPreferences(p: HealthPreferences): String {
+        return JSONObject()
+            .put("diabetes", p.diabetesControl)
+            .put("children", p.hasYoungChildren)
+            .put("gmo", p.avoidGmoAndECodes)
+            .put("lactose", p.lactoseAllergy)
+            .toString()
+    }
+
+    private fun parseHealthPreferences(raw: String?): HealthPreferences? {
+        if (raw.isNullOrBlank()) return null
+        val o = JSONObject(raw)
+        return HealthPreferences(
+            diabetesControl = o.optBoolean("diabetes", true),
+            hasYoungChildren = o.optBoolean("children", true),
+            avoidGmoAndECodes = o.optBoolean("gmo", true),
+            lactoseAllergy = o.optBoolean("lactose", false)
+        )
+    }
+
+    private fun serializeScannedReceipts(receipts: List<ScannedReceipt>): String {
+        val arr = JSONArray()
+        receipts.forEach { r ->
+            val itemsArr = JSONArray()
+            r.items.forEach { item ->
+                itemsArr.put(
+                    JSONObject()
+                        .put("pid", item.productId ?: "")
+                        .put("name", item.name)
+                        .put("cat", item.category.name)
+                        .put("qty", item.qty)
+                        .put("price", item.price)
+                )
+            }
+            arr.put(
+                JSONObject()
+                    .put("id", r.id)
+                    .put("fiscalId", r.fiscalId)
+                    .put("storeId", r.storeId)
+                    .put("storeName", r.storeName)
+                    .put("date", r.dateLabel)
+                    .put("total", r.totalAmount)
+                    .put("saved", r.savedAmount)
+                    .put("warnings", r.healthWarningCount)
+                    .put("items", itemsArr)
+            )
+        }
+        return arr.toString()
+    }
+
+    private fun parseScannedReceipts(raw: String?): List<ScannedReceipt>? {
+        if (raw.isNullOrBlank()) return null
+        val arr = JSONArray(raw)
+        if (arr.length() == 0) return null
+        return List(arr.length()) { i ->
+            val o = arr.getJSONObject(i)
+            val itemsArr = o.optJSONArray("items") ?: JSONArray()
+            val items = List(itemsArr.length()) { j ->
+                val io = itemsArr.getJSONObject(j)
+                val cat = runCatching { ProductCategory.valueOf(io.optString("cat", "ASOSIY")) }
+                    .getOrDefault(ProductCategory.ASOSIY)
+                ReceiptLineItem(
+                    productId = io.optString("pid", "").ifBlank { null },
+                    name = io.optString("name", "Mahsulot"),
+                    category = cat,
+                    qty = io.optInt("qty", 1),
+                    price = io.optInt("price", 0)
+                )
+            }
+            ScannedReceipt(
+                id = o.getString("id"),
+                fiscalId = o.optString("fiscalId", "FM-2026-0001"),
+                storeId = o.optString("storeId", "havas_yunusobod"),
+                storeName = o.optString("storeName", "Do'kon"),
+                dateLabel = o.optString("date", "Bugun"),
+                totalAmount = o.optInt("total", 0),
+                items = items,
+                healthWarningCount = o.optInt("warnings", 0),
+                savedAmount = o.optInt("saved", 0)
             )
         }
     }

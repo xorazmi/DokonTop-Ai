@@ -32,7 +32,8 @@ enum class DiscountStatus {
 
 enum class AlertType(val titleUz: String) {
     EXPIRED_PRODUCT("Muddati o'tgan tovar"),
-    OVERPRICED("Qimmat narx")
+    OVERPRICED("Qimmat narx"),
+    NO_RECEIPT("QR-chek berilmadi")
 }
 
 enum class AlertStatus {
@@ -69,6 +70,189 @@ enum class PricePerception(val labelUz: String, val score: Double) {
     QIMMAT("Qimmat", 2.4)
 }
 
+enum class NasiyaStatus(val labelUz: String) {
+    PENDING_CONFIRMATION("Tasdiq kutilmoqda"),
+    ACTIVE("Tasdiqlangan ✓"),
+    OVERDUE("Muddati o'tgan"),
+    PAID("To'landi ✓")
+}
+
+data class NasiyaRecord(
+    val id: String,
+    val storeId: String,
+    val storeName: String,
+    val customerName: String,
+    val customerPhone: String,
+    val isCurrentShopper: Boolean,
+    val itemsSummary: String,
+    val amount: Int,
+    val createdDateLabel: String,
+    val dueDateLabel: String,
+    val daysUntilDue: Int,
+    val status: NasiyaStatus,
+    val reminderSent: Boolean = false,
+    val trustScore: Int = 94,
+    val disputeNote: String? = null
+)
+
+data class HealthPreferences(
+    val diabetesControl: Boolean = true,
+    val hasYoungChildren: Boolean = true,
+    val avoidGmoAndECodes: Boolean = true,
+    val lactoseAllergy: Boolean = false
+)
+
+data class ProductHealthInfo(
+    val sugarGramsPerServing: Int = 0,
+    val hasHighCaffeine: Boolean = false,
+    val eCodes: List<String> = emptyList(),
+    val gmoRisk: Boolean = false,
+    val containsLactose: Boolean = false,
+    val childFriendly: Boolean = true,
+    val halalCertified: Boolean = true,
+    val ingredientsShort: String = "100% tabiiy tarkib"
+)
+
+enum class HealthSeverity {
+    DANGER,
+    CAUTION,
+    SAFE
+}
+
+data class HealthEvaluation(
+    val severity: HealthSeverity,
+    val headline: String,
+    val summary: String,
+    val bullets: List<String>,
+    val triggeredECodes: List<String>,
+    val halalCertified: Boolean
+)
+
+fun evaluateHealthWarnings(product: Product, prefs: HealthPreferences): HealthEvaluation {
+    val info = product.healthInfo
+    val bullets = mutableListOf<String>()
+    var severity = HealthSeverity.SAFE
+
+    if (prefs.diabetesControl && info.sugarGramsPerServing >= 25) {
+        severity = HealthSeverity.DANGER
+        bullets.add("Yuqori shakar (${info.sugarGramsPerServing} g) — qand nazorati mezoniga to'g'ri kelmaydi")
+    } else if (prefs.diabetesControl && info.sugarGramsPerServing >= 12) {
+        if (severity == HealthSeverity.SAFE) severity = HealthSeverity.CAUTION
+        bullets.add("O'rtacha shakar (${info.sugarGramsPerServing} g) — me'yorida iste'mol qiling")
+    }
+
+    if (prefs.hasYoungChildren && (!info.childFriendly || info.hasHighCaffeine)) {
+        severity = HealthSeverity.DANGER
+        bullets.add(
+            if (info.hasHighCaffeine) "Yuqori kofein va energetik moddalar — 18 yoshgacha bolalar uchun taqiqlanadi"
+            else "Yosh bolalar uchun tavsiya etilmaydi (ortiqcha shakar yoki qo'shimchalar)"
+        )
+    }
+
+    val flaggedECodes = if (prefs.avoidGmoAndECodes) info.eCodes else emptyList()
+    if (prefs.avoidGmoAndECodes && (info.eCodes.isNotEmpty() || info.gmoRisk)) {
+        if (severity == HealthSeverity.SAFE) severity = HealthSeverity.CAUTION
+        if (info.eCodes.isNotEmpty()) {
+            bullets.add("E-qo'shimchalar mavjud: ${info.eCodes.joinToString(", ")}")
+        }
+        if (info.gmoRisk) {
+            bullets.add("Qadoqda GMO xavfi belgisi aniqlangan")
+        }
+    }
+
+    if (prefs.lactoseAllergy && info.containsLactose) {
+        severity = HealthSeverity.DANGER
+        bullets.add("Tarkibida laktoza (sut oqsili) bor — allergiya filtriga zid")
+    }
+
+    val headline = when {
+        severity == HealthSeverity.DANGER && info.hasHighCaffeine && info.sugarGramsPerServing >= 25 ->
+            "Diqqat · ${info.sugarGramsPerServing} g shakar va yuqori kofein"
+        severity == HealthSeverity.DANGER && prefs.lactoseAllergy && info.containsLactose ->
+            "Diqqat · Tarkibida laktoza mavjud"
+        severity == HealthSeverity.DANGER && info.sugarGramsPerServing >= 25 ->
+            "Diqqat · Yuqori shakar (${info.sugarGramsPerServing} g)"
+        severity == HealthSeverity.DANGER ->
+            "Diqqat · Oilangiz sog'liq mezoniga zid"
+        severity == HealthSeverity.CAUTION ->
+            "Ehtiyotkorlik · Tarkibda qo'shimchalar bor"
+        info.halalCertified ->
+            "Oilangiz mezonlariga mos ✓ · Halol"
+        else ->
+            "Oilangiz mezonlariga mos ✓"
+    }
+
+    val summary = when (severity) {
+        HealthSeverity.DANGER -> when {
+            info.hasHighCaffeine && info.sugarGramsPerServing >= 25 ->
+                "Qadoq tarkibi bo'yicha qand nazorati borlar va 18 yoshgacha bolalar uchun tavsiya etilmaydi."
+            prefs.lactoseAllergy && info.containsLactose ->
+                "Sut laktozasiga sezgirlik yoqilgan. Laktozasiz muqobil mahsulot tanlang."
+            else ->
+                "Sog'liq pasportingizdagi filtrlar bo'yicha ushbu mahsulot cheklov ostida."
+        }
+        HealthSeverity.CAUTION ->
+            "Qadoq tarkibida ayrim E-qo'shimchalar mavjud — tarkibni tekshirib xarid qiling."
+        HealthSeverity.SAFE ->
+            info.ingredientsShort
+    }
+
+    return HealthEvaluation(
+        severity = severity,
+        headline = headline,
+        summary = summary,
+        bullets = bullets,
+        triggeredECodes = flaggedECodes,
+        halalCertified = info.halalCertified
+    )
+}
+
+data class ReceiptLineItem(
+    val productId: String?,
+    val name: String,
+    val category: ProductCategory,
+    val qty: Int,
+    val price: Int
+)
+
+data class ScannedReceipt(
+    val id: String,
+    val fiscalId: String,
+    val storeId: String,
+    val storeName: String,
+    val dateLabel: String,
+    val totalAmount: Int,
+    val items: List<ReceiptLineItem>,
+    val healthWarningCount: Int = 0,
+    val savedAmount: Int = 0
+)
+
+enum class SmartNotifType {
+    NASIYA_CONFIRM,
+    NASIYA_REMINDER,
+    PRICE_WATCH,
+    EXPIRY_DEAL
+}
+
+data class SmartNotification(
+    val id: String,
+    val type: SmartNotifType,
+    val title: String,
+    val body: String,
+    val timeLabel: String,
+    val isUnread: Boolean = true,
+    val relatedId: String? = null
+)
+
+data class ExpiringBatchReminder(
+    val id: String,
+    val storeId: String,
+    val productId: String,
+    val productName: String,
+    val daysLeft: Int,
+    val qty: Int
+)
+
 data class SizeVariant(
     val label: String,
     val volumeInBaseUnit: Double,
@@ -96,7 +280,8 @@ data class Product(
     val history30d: List<Float>,
     val historySeasonal: List<Float>,
     val isDefaultStaple: Boolean = false,
-    val hasActiveHonestPromo: Boolean = false
+    val hasActiveHonestPromo: Boolean = false,
+    val healthInfo: ProductHealthInfo = ProductHealthInfo()
 ) {
     val minPriceUzs: Int
         get() = priceByStore.values.minOrNull() ?: 0
@@ -183,7 +368,8 @@ data class StoreComputedMetrics(
     val resolvedRecentCount: Int,
     val nominations: List<StoreNomination>,
     val tier: StoreTier,
-    val cartTotalUzs: Int
+    val cartTotalUzs: Int,
+    val hasHonestReceiptBadge: Boolean = true
 )
 
 data class SilentShopperPrompt(
@@ -228,13 +414,13 @@ data class DehqonMarketStat(
 )
 
 data class MonthlyExpenseSummary(
-    val monthLabel: String = "May",
-    val totalSpentUzs: Int = 1_420_000,
-    val totalSavedUzs: Int = 145_000,
-    val receiptsScanned: Int = 14,
+    val monthLabel: String = "Dekabr",
+    val totalSpentUzs: Int = 223_700,
+    val totalSavedUzs: Int = 34_800,
+    val receiptsScanned: Int = 3,
     val categoryLabels: List<String> = listOf("Sut", "Yog'", "Go'sht", "Ichimlik", "Asosiy"),
-    val spentRatios: List<Float> = listOf(0.76f, 0.88f, 0.96f, 0.72f, 0.65f),
-    val savedRatios: List<Float> = listOf(0.45f, 0.56f, 0.74f, 0.52f, 0.40f)
+    val spentRatios: List<Float> = listOf(0.56f, 0.72f, 0.96f, 0.44f, 0.68f),
+    val savedRatios: List<Float> = listOf(0.32f, 0.46f, 0.64f, 0.28f, 0.42f)
 )
 
 data class ExpiryDeal(
@@ -329,6 +515,11 @@ data class DokonTopUiState(
     val promotions: List<StorePromotion> = emptyList(),
     val expiryDeals: List<ExpiryDeal> = emptyList(),
     val dealReservations: List<DealReservation> = emptyList(),
+    val nasiyaRecords: List<NasiyaRecord> = emptyList(),
+    val healthPreferences: HealthPreferences = HealthPreferences(),
+    val scannedReceipts: List<ScannedReceipt> = emptyList(),
+    val watchedProductIds: Set<String> = emptySet(),
+    val smartNotifications: List<SmartNotification> = emptyList(),
     val recoveredBasketsByStore: Map<String, Int> = emptyMap(),
     val dehqonMarkets: List<DehqonMarketStat> = emptyList(),
     val cartItems: List<CartItem> = emptyList(),

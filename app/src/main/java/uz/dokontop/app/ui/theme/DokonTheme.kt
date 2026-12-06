@@ -49,11 +49,18 @@ object DokonColors {
     val WarningAmberBorder = Color(0xFFFDE68A)
     val WarningAmberDark = Color(0xFFB45309)
 
+    val AmberSoft = WarningAmberSoft
+    val AmberBorder = WarningAmberBorder
+    val AmberDark = WarningAmberDark
+    val Divider = CardBorder
+
     val DangerRed = Color(0xFF991B1B)
     val DangerRedSoft = Color(0xFFFEF2F2)
     val DangerRedBorder = Color(0xFFFECACA)
     val DangerRedDark = Color(0xFF991B1B)
 }
+
+val TabularTextStyle = TextStyle(fontFeatureSettings = "tnum")
 
 val PlusJakartaFamily = FontFamily(
     Font(R.font.plus_jakarta_sans, FontWeight.Normal),

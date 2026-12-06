@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -28,11 +29,13 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.LocalOffer
+import androidx.compose.material.icons.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.ReportProblem
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.ThumbDown
 import androidx.compose.material.icons.rounded.ThumbUp
+import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -75,6 +78,7 @@ import uz.dokontop.app.data.StorePromotion
 import uz.dokontop.app.ui.components.CrispCard
 import uz.dokontop.app.ui.components.ExpandableText
 import uz.dokontop.app.ui.components.ExpiryDealFullCard
+import uz.dokontop.app.ui.components.NoReceiptReportSheet
 import uz.dokontop.app.ui.components.ProductThumbnail
 import uz.dokontop.app.ui.components.ProductVisualType
 import uz.dokontop.app.ui.components.ProofPhotoCard
@@ -98,11 +102,13 @@ fun StoreProfileScreen(
     onRateStore: (qualityPositive: Boolean, price: PricePerception) -> Unit,
     onReportIssue: () -> Unit,
     onOpenProduct: (String) -> Unit,
-    onReserveExpiryDeal: (dealId: String, quantity: Int) -> DealReservation?
+    onReserveExpiryDeal: (dealId: String, quantity: Int) -> DealReservation?,
+    onReportNoReceipt: (note: String) -> Unit
 ) {
     BackHandler(onBack = onBack)
 
     var showRatingSheet by remember { mutableStateOf(false) }
+    var showNoReceiptSheet by remember { mutableStateOf(false) }
     var zoomedPhoto by remember { mutableStateOf<Triple<String, ProductVisualType, String?>?>(null) }
     var reservingDeal by remember { mutableStateOf<ExpiryDeal?>(null) }
 
@@ -168,13 +174,39 @@ fun StoreProfileScreen(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.padding(18.dp)) {
-                    Row(
+                    LazyRow(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        if (metric.hasHonestReceiptBadge) {
+                            item {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(DokonColors.QualityGreenSoft)
+                                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                                        .testTag("store_honest_receipt_badge")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.VerifiedUser,
+                                        contentDescription = null,
+                                        tint = DokonColors.QualityGreenDark,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = "Halol Chek ✓",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                        color = DokonColors.QualityGreenDark,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
                         if (metric.nominations.isNotEmpty()) {
-                            metric.nominations.take(2).forEach { nom ->
+                            items(metric.nominations.take(2)) { nom ->
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     modifier = Modifier
@@ -197,12 +229,14 @@ fun StoreProfileScreen(
                                     )
                                 }
                             }
-                        } else {
-                            StatusPill(
-                                text = "Nazorat ostida",
-                                backgroundColor = Color.White.copy(alpha = 0.14f),
-                                contentColor = Color.White
-                            )
+                        } else if (!metric.hasHonestReceiptBadge) {
+                            item {
+                                StatusPill(
+                                    text = "Nazorat ostida",
+                                    backgroundColor = Color.White.copy(alpha = 0.14f),
+                                    contentColor = Color.White
+                                )
+                            }
                         }
                     }
 
@@ -386,6 +420,30 @@ fun StoreProfileScreen(
                         maxLines = 1
                     )
                 }
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+            OutlinedButton(
+                onClick = { showNoReceiptSheet = true },
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, DokonColors.BrandRose.copy(alpha = 0.4f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(46.dp)
+                    .testTag("store_no_receipt_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.ReceiptLong,
+                    contentDescription = null,
+                    tint = DokonColors.BrandRose,
+                    modifier = Modifier.size(17.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = "Menga chek berilmadi",
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                    color = DokonColors.BrandRose,
+                    maxLines = 1
+                )
             }
         }
 
@@ -777,6 +835,17 @@ fun StoreProfileScreen(
             deal = freshDeal,
             onDismiss = { reservingDeal = null },
             onConfirmReserve = onReserveExpiryDeal
+        )
+    }
+
+    if (showNoReceiptSheet) {
+        NoReceiptReportSheet(
+            storeName = metric.store.fullTitle,
+            onDismiss = { showNoReceiptSheet = false },
+            onSubmit = { note ->
+                onReportNoReceipt(note)
+                showNoReceiptSheet = false
+            }
         )
     }
 }

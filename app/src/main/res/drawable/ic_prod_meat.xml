@@ -3,13 +3,26 @@
     android:height="48dp"
     android:viewportWidth="48"
     android:viewportHeight="48">
+    <!-- Outer fat trim -->
+    <path
+        android:fillColor="#FFE4E6"
+        android:pathData="M12,16c4,-6 14,-8 22,-4c7,3.5 9,12 6,19c-3,7 -12,11 -21,9c-9,-2 -13,-8 -11,-16C8.6,21 9.8,18.4 12,16z" />
+    <!-- Main fresh beef cut -->
     <path
         android:fillColor="#E11D48"
-        android:pathData="M11,22c0,-6.63 5.82,-12 13,-12s13,5.37 13,12c0,7.5 -4.8,14 -13,14S11,29.5 11,22z" />
+        android:pathData="M14,18c3.5,-5 12,-6.5 18.5,-3.2c5.5,2.8 7,9.5 4.5,15c-2.4,5.5 -9.8,8.5 -17,7c-7.2,-1.5 -10.5,-6.2 -9,-12.5C11.5,22 12.4,19.8 14,18z" />
+    <!-- Marbling lines -->
     <path
         android:fillColor="#FDA4AF"
-        android:pathData="M15,22c0,-4.42 4.03,-8 9,-8s9,3.58 9,8c0,5 -3.3,9.5 -9,9.5S15,27 15,22z" />
+        android:pathData="M23,20c2.2,0.5 4.4,2.2 5.2,4.4c-1.8,-0.8 -3.6,-1.6 -5.8,-1.8C22.2,21.6 22.5,20.8 23,20z" />
     <path
-        android:fillColor="#FFF1F2"
-        android:pathData="M21,21.5a3.5,2.5 0 1,0 7,0a3.5,2.5 0 1,0 -7,0z" />
+        android:fillColor="#FDA4AF"
+        android:pathData="M26,28.5c2.5,0 4.5,1 6,2.5c-2.2,0.5 -4.4,0.4 -6.6,-0.5C25.5,29.8 25.7,29.1 26,28.5z" />
+    <!-- Bone accent -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M17.5,24.5c2,0 3.5,1.4 3.5,3.2s-1.5,3.3 -3.5,3.3s-3.5,-1.5 -3.5,-3.3S15.5,24.5 17.5,24.5z" />
+    <path
+        android:fillColor="#FB7185"
+        android:pathData="M17.5,26.3c0.9,0 1.6,0.6 1.6,1.4s-0.7,1.5 -1.6,1.5s-1.6,-0.7 -1.6,-1.5S16.6,26.3 17.5,26.3z" />
 </vector>

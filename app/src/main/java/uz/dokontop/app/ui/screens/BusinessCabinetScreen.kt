@@ -46,6 +46,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.LocalOffer
 import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Storefront
@@ -87,7 +88,9 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import uz.dokontop.app.data.AlertStatus
+import uz.dokontop.app.data.AlertType
 import uz.dokontop.app.data.DokonTopUiState
+import uz.dokontop.app.data.ExpiringBatchReminder
 import uz.dokontop.app.data.NeighborhoodBenchmark
 import uz.dokontop.app.data.NeighborhoodDemandStats
 import uz.dokontop.app.data.QualityAlert
@@ -120,6 +123,7 @@ fun BusinessCabinetScreen(
     benchmarks: List<NeighborhoodBenchmark>,
     storeRoiStats: StoreRoiStats,
     neighborhoodDemand: NeighborhoodDemandStats,
+    expiringBatches: List<ExpiringBatchReminder>,
     onSwitchToShopperMode: () -> Unit,
     onSelectBusinessStore: (String) -> Unit,
     onResolveAlert: (alertId: String, explanation: String, photoPath: String?) -> Unit,
@@ -146,7 +150,18 @@ fun BusinessCabinetScreen(
     ) -> Boolean,
     onToggleExpiryDealActive: (dealId: String) -> Unit,
     onDeleteExpiryDeal: (dealId: String) -> Unit,
-    onCompleteDealReservation: (code: String) -> Unit
+    onCompleteDealReservation: (code: String) -> Unit,
+    onAddNasiyaRecord: (
+        storeId: String,
+        customerName: String,
+        customerPhone: String,
+        isCurrentShopper: Boolean,
+        itemsSummary: String,
+        amount: Int,
+        dueDays: Int
+    ) -> Boolean,
+    onSendNasiyaReminder: (String) -> Unit,
+    onMarkNasiyaPaid: (String) -> Unit
 ) {
     BackHandler(onBack = onSwitchToShopperMode)
 
@@ -176,6 +191,10 @@ fun BusinessCabinetScreen(
     }
     val storeReservations = remember(uiState.dealReservations, activeStoreMetric.store.id) {
         uiState.dealReservations.filter { it.storeId == activeStoreMetric.store.id }
+    }
+    val storeNasiyaRecords = remember(uiState.nasiyaRecords, activeStoreMetric.store.id) {
+        val exact = uiState.nasiyaRecords.filter { it.storeId == activeStoreMetric.store.id }
+        if (exact.isNotEmpty()) exact else uiState.nasiyaRecords
     }
 
     Box(
@@ -283,12 +302,16 @@ fun BusinessCabinetScreen(
                         benchmarks = benchmarks,
                         demandStats = neighborhoodDemand,
                         roiStats = storeRoiStats,
+                        nasiyaRecords = storeNasiyaRecords,
                         onUpdateProductPrice = { productId, newPrice ->
                             onUpdateProductPrice(activeStoreMetric.store.id, productId, newPrice)
                         },
                         onUpdateStoreInfo = { hours, phone, isOpen ->
                             onUpdateStoreInfo(activeStoreMetric.store.id, hours, phone, isOpen)
-                        }
+                        },
+                        onAddNasiyaRecord = onAddNasiyaRecord,
+                        onSendNasiyaReminder = onSendNasiyaReminder,
+                        onMarkNasiyaPaid = onMarkNasiyaPaid
                     )
                 }
 
@@ -300,6 +323,7 @@ fun BusinessCabinetScreen(
                         expiryDeals = storeExpiryDeals,
                         incomingReservations = storeReservations,
                         promotions = storePromotions,
+                        expiringBatches = expiringBatches,
                         onCreateExpiryDeal = onCreateExpiryDeal,
                         onToggleExpiryDealActive = onToggleExpiryDealActive,
                         onDeleteExpiryDeal = onDeleteExpiryDeal,
@@ -842,6 +866,29 @@ private fun BusinessAlertsTab(
                                     )
                                     Spacer(modifier = Modifier.width(12.dp))
                                     Column(modifier = Modifier.weight(1f)) {
+                                        if (alert.alertType == AlertType.NO_RECEIPT) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                modifier = Modifier
+                                                    .clip(CircleShape)
+                                                    .background(DokonColors.SoftRoseTint)
+                                                    .padding(horizontal = 8.dp, vertical = 3.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.ReceiptLong,
+                                                    contentDescription = null,
+                                                    tint = DokonColors.BrandRose,
+                                                    modifier = Modifier.size(13.dp)
+                                                )
+                                                Spacer(modifier = Modifier.width(4.dp))
+                                                Text(
+                                                    text = "Kassa nazorati · QR-chek",
+                                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                                    color = DokonColors.BrandRose
+                                                )
+                                            }
+                                            Spacer(modifier = Modifier.height(4.dp))
+                                        }
                                         Text(
                                             text = alert.productName,
                                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),

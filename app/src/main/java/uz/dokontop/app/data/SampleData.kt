@@ -265,7 +265,17 @@ object SampleData {
             history30d = listOf(20_900f, 20_700f, 20_500f, 19_900f, 19_600f, 18_900f, 18_500f, 18_200f),
             historySeasonal = listOf(21_800f, 21_200f, 20_600f, 19_800f, 19_100f, 18_200f),
             isDefaultStaple = true,
-            hasActiveHonestPromo = true
+            hasActiveHonestPromo = true,
+            healthInfo = ProductHealthInfo(
+                sugarGramsPerServing = 0,
+                hasHighCaffeine = false,
+                eCodes = emptyList(),
+                gmoRisk = false,
+                containsLactose = false,
+                childFriendly = true,
+                halalCertified = true,
+                ingredientsShort = "100% tozalangan kungaboqar yog'i, konservant va E-qo'shimchasiz."
+            )
         ),
         Product(
             id = "musaffo_milk",
@@ -299,7 +309,17 @@ object SampleData {
             history7d = listOf(12_200f, 12_100f, 12_000f, 11_900f, 11_800f, 11_600f, 11_500f),
             history30d = listOf(12_400f, 12_500f, 12_200f, 12_100f, 12_000f, 11_800f, 11_500f),
             historySeasonal = listOf(12_800f, 12_600f, 12_300f, 12_100f, 11_800f, 11_500f),
-            isDefaultStaple = true
+            isDefaultStaple = true,
+            healthInfo = ProductHealthInfo(
+                sugarGramsPerServing = 5,
+                hasHighCaffeine = false,
+                eCodes = emptyList(),
+                gmoRisk = false,
+                containsLactose = true,
+                childFriendly = true,
+                halalCertified = true,
+                ingredientsShort = "100% tabiiy pasterizatsiyalangan sigir suti 3.2%, konservantsiz."
+            )
         ),
         Product(
             id = "flash_energy",
@@ -333,7 +353,17 @@ object SampleData {
             history7d = listOf(10_000f, 10_000f, 9_900f, 9_900f, 9_700f, 9_600f, 9_400f),
             history30d = listOf(10_500f, 10_200f, 10_100f, 10_000f, 9_800f, 9_600f, 9_400f),
             historySeasonal = listOf(9_200f, 9_500f, 9_800f, 10_000f, 9_700f, 9_400f),
-            isDefaultStaple = false
+            isDefaultStaple = false,
+            healthInfo = ProductHealthInfo(
+                sugarGramsPerServing = 55,
+                hasHighCaffeine = true,
+                eCodes = listOf("E211", "E330", "E150d"),
+                gmoRisk = false,
+                containsLactose = false,
+                childFriendly = false,
+                halalCertified = false,
+                ingredientsShort = "Gazlangan suv, shakar (55 g), taurin, kofein (32 mg/100ml), natriy benzoat (E211), limon kislotasi (E330), karamel bo'yog'i (E150d)."
+            )
         ),
         Product(
             id = "white_sugar",
@@ -367,7 +397,17 @@ object SampleData {
             history7d = listOf(14_600f, 14_500f, 14_400f, 14_300f, 14_200f, 14_100f, 13_900f),
             history30d = listOf(15_100f, 14_900f, 14_800f, 14_600f, 14_400f, 14_200f, 13_900f),
             historySeasonal = listOf(15_600f, 15_200f, 14_900f, 14_500f, 14_200f, 13_900f),
-            isDefaultStaple = true
+            isDefaultStaple = true,
+            healthInfo = ProductHealthInfo(
+                sugarGramsPerServing = 40,
+                hasHighCaffeine = false,
+                eCodes = emptyList(),
+                gmoRisk = false,
+                containsLactose = false,
+                childFriendly = true,
+                halalCertified = true,
+                ingredientsShort = "100% tozalangan oq qand lavlagi shakari (yuqori glikemik indeks)."
+            )
         ),
         Product(
             id = "president_butter",
@@ -401,7 +441,17 @@ object SampleData {
             history7d = listOf(31_000f, 31_200f, 36_500f, 36_500f, 34_900f, 33_500f, 30_900f),
             history30d = listOf(30_800f, 31_000f, 31_100f, 36_500f, 35_000f, 32_500f, 30_900f),
             historySeasonal = listOf(29_500f, 30_200f, 30_900f, 31_500f, 32_800f, 30_900f),
-            isDefaultStaple = true
+            isDefaultStaple = true,
+            healthInfo = ProductHealthInfo(
+                sugarGramsPerServing = 1,
+                hasHighCaffeine = false,
+                eCodes = emptyList(),
+                gmoRisk = false,
+                containsLactose = true,
+                childFriendly = true,
+                halalCertified = true,
+                ingredientsShort = "Pasterizatsiyalangan qaymoq 82%, tabiiy sut yog'i, palma yog'isiz."
+            )
         ),
         Product(
             id = "beef_boneless",
@@ -434,7 +484,17 @@ object SampleData {
             history7d = listOf(99_000f, 99_000f, 98_500f, 98_000f, 97_500f, 97_000f, 96_500f),
             history30d = listOf(96_000f, 96_500f, 97_000f, 97_800f, 98_500f, 98_200f, 96_500f),
             historySeasonal = listOf(91_000f, 93_000f, 95_000f, 96_500f, 97_800f, 96_500f),
-            isDefaultStaple = true
+            isDefaultStaple = true,
+            healthInfo = ProductHealthInfo(
+                sugarGramsPerServing = 0,
+                hasHighCaffeine = false,
+                eCodes = emptyList(),
+                gmoRisk = false,
+                containsLactose = false,
+                childFriendly = true,
+                halalCertified = true,
+                ingredientsShort = "100% halol so'yilgan yangi mol go'shti (suyaksiz), qo'shimchasiz."
+            )
         ),
         Product(
             id = "eggs_10",
@@ -467,7 +527,17 @@ object SampleData {
             history7d = listOf(16_800f, 16_500f, 16_200f, 16_000f, 15_800f, 15_500f, 15_200f),
             history30d = listOf(17_200f, 17_000f, 16_800f, 16_400f, 16_000f, 15_700f, 15_200f),
             historySeasonal = listOf(18_500f, 17_900f, 17_200f, 16_600f, 16_000f, 15_200f),
-            isDefaultStaple = true
+            isDefaultStaple = true,
+            healthInfo = ProductHealthInfo(
+                sugarGramsPerServing = 0,
+                hasHighCaffeine = false,
+                eCodes = emptyList(),
+                gmoRisk = false,
+                containsLactose = false,
+                childFriendly = true,
+                halalCertified = true,
+                ingredientsShort = "Tabiiy tovuq tuxumi (C1 toifa), tabiiy oqsil manbai."
+            )
         ),
         Product(
             id = "makfa_pasta",
@@ -501,7 +571,17 @@ object SampleData {
             history7d = listOf(11_800f, 11_900f, 13_800f, 13_500f, 12_800f, 12_200f, 11_800f),
             history30d = listOf(11_600f, 11_800f, 12_000f, 13_800f, 13_200f, 12_400f, 11_800f),
             historySeasonal = listOf(11_200f, 11_500f, 11_900f, 12_300f, 12_100f, 11_800f),
-            isDefaultStaple = true
+            isDefaultStaple = true,
+            healthInfo = ProductHealthInfo(
+                sugarGramsPerServing = 2,
+                hasHighCaffeine = false,
+                eCodes = emptyList(),
+                gmoRisk = false,
+                containsLactose = false,
+                childFriendly = true,
+                halalCertified = true,
+                ingredientsShort = "Qattiq navli bug'doy uni (durum) va tozalangan suv, bo'yoqlarsiz."
+            )
         ),
         Product(
             id = "alpen_gold",
@@ -534,7 +614,17 @@ object SampleData {
             history7d = listOf(12_800f, 12_600f, 12_200f, 12_000f, 11_800f, 11_500f, 11_200f),
             history30d = listOf(13_000f, 12_900f, 12_700f, 12_400f, 12_000f, 11_700f, 11_200f),
             historySeasonal = listOf(11_800f, 12_100f, 12_500f, 12_800f, 12_000f, 11_200f),
-            isDefaultStaple = true
+            isDefaultStaple = true,
+            healthInfo = ProductHealthInfo(
+                sugarGramsPerServing = 46,
+                hasHighCaffeine = false,
+                eCodes = listOf("E476"),
+                gmoRisk = false,
+                containsLactose = true,
+                childFriendly = false,
+                halalCertified = true,
+                ingredientsShort = "Shakar (46 g), kakao moyi, quruq sut, sut zardobi, emulgator (E476), vanilin."
+            )
         ),
         Product(
             id = "tandir_non",
@@ -567,7 +657,17 @@ object SampleData {
             history7d = listOf(4_500f, 4_500f, 4_500f, 4_500f, 4_400f, 4_300f, 4_300f),
             history30d = listOf(4_500f, 4_500f, 4_500f, 4_500f, 4_500f, 4_400f, 4_300f),
             historySeasonal = listOf(4_000f, 4_200f, 4_500f, 4_500f, 4_500f, 4_300f),
-            isDefaultStaple = true
+            isDefaultStaple = true,
+            healthInfo = ProductHealthInfo(
+                sugarGramsPerServing = 3,
+                hasHighCaffeine = false,
+                eCodes = emptyList(),
+                gmoRisk = false,
+                containsLactose = false,
+                childFriendly = true,
+                halalCertified = true,
+                ingredientsShort = "1-nav bug'doy uni, suv, xamirturush, osh tuzi, kunjut."
+            )
         ),
         Product(
             id = "green_tea_95",
@@ -600,7 +700,17 @@ object SampleData {
             history7d = listOf(9_800f, 9_700f, 9_600f, 9_500f, 9_400f, 9_300f, 9_100f),
             history30d = listOf(9_900f, 9_800f, 9_700f, 9_600f, 9_400f, 9_300f, 9_100f),
             historySeasonal = listOf(9_000f, 9_200f, 9_500f, 9_700f, 9_400f, 9_100f),
-            isDefaultStaple = true
+            isDefaultStaple = true,
+            healthInfo = ProductHealthInfo(
+                sugarGramsPerServing = 0,
+                hasHighCaffeine = false,
+                eCodes = emptyList(),
+                gmoRisk = false,
+                containsLactose = false,
+                childFriendly = true,
+                halalCertified = true,
+                ingredientsShort = "100% tabiiy yirik bargli ko'k choy, sun'iy hid beruvchilarsiz."
+            )
         ),
         Product(
             id = "red_apples",
@@ -633,7 +743,17 @@ object SampleData {
             history7d = listOf(15_900f, 15_600f, 15_400f, 15_000f, 14_800f, 14_500f, 14_200f),
             history30d = listOf(16_500f, 16_200f, 15_800f, 15_400f, 15_000f, 14_700f, 14_200f),
             historySeasonal = listOf(18_000f, 17_200f, 16_400f, 15_600f, 14_900f, 14_200f),
-            isDefaultStaple = true
+            isDefaultStaple = true,
+            healthInfo = ProductHealthInfo(
+                sugarGramsPerServing = 10,
+                hasHighCaffeine = false,
+                eCodes = emptyList(),
+                gmoRisk = false,
+                containsLactose = false,
+                childFriendly = true,
+                halalCertified = true,
+                ingredientsShort = "Yangi uzilgan tabiiy Farg'ona qizil olmasi (tabiiy fruktoza)."
+            )
         )
     )
 
@@ -891,6 +1011,138 @@ object SampleData {
         FamilyMember("fam_1", "Eldor (Siz)", "Boshqaruvchi"),
         FamilyMember("fam_2", "Madina", "Oila a'zosi"),
         FamilyMember("fam_3", "Sardor", "Oila a'zosi")
+    )
+
+    val initialNasiyaRecords: List<NasiyaRecord> = listOf(
+        NasiyaRecord(
+            id = "nasiya_eldor_1",
+            storeId = "baraka_chilonzor",
+            storeName = "Baraka Market · Chilonzor",
+            customerName = "Eldor (Siz)",
+            customerPhone = "+998 90 123-45-67",
+            isCurrentShopper = true,
+            itemsSummary = "Non, sut, shakar",
+            amount = 45_000,
+            createdDateLabel = "Bugun 10:15",
+            dueDateLabel = "Ertaga",
+            daysUntilDue = 1,
+            status = NasiyaStatus.PENDING_CONFIRMATION,
+            reminderSent = false,
+            trustScore = 94
+        ),
+        NasiyaRecord(
+            id = "nasiya_dilshod_2",
+            storeId = "baraka_chilonzor",
+            storeName = "Baraka Market · Chilonzor",
+            customerName = "Dilshod aka",
+            customerPhone = "+998 93 512-08-40",
+            isCurrentShopper = false,
+            itemsSummary = "Yog' 1L, makaron, choy",
+            amount = 68_000,
+            createdDateLabel = "3 kun oldin",
+            dueDateLabel = "3 kun qoldi",
+            daysUntilDue = 3,
+            status = NasiyaStatus.ACTIVE,
+            reminderSent = false,
+            trustScore = 96
+        ),
+        NasiyaRecord(
+            id = "nasiya_malika_3",
+            storeId = "baraka_chilonzor",
+            storeName = "Baraka Market · Chilonzor",
+            customerName = "Malika opa",
+            customerPhone = "+998 97 704-19-22",
+            isCurrentShopper = false,
+            itemsSummary = "Go'sht 1 kg, tuxum",
+            amount = 113_500,
+            createdDateLabel = "8 kun oldin",
+            dueDateLabel = "1 kun o'tdi",
+            daysUntilDue = -1,
+            status = NasiyaStatus.OVERDUE,
+            reminderSent = true,
+            trustScore = 82
+        )
+    )
+
+    val initialScannedReceipts: List<ScannedReceipt> = listOf(
+        ScannedReceipt(
+            id = "rcpt_havas_1",
+            fiscalId = "FM-2026-88412",
+            storeId = "havas_yunusobod",
+            storeName = "Havas · Yunusobod",
+            dateLabel = "Bugun · 11:20",
+            totalAmount = 64_200,
+            savedAmount = 8_900,
+            healthWarningCount = 0,
+            items = listOf(
+                ReceiptLineItem("oleyna_oil", "Kungaboqar yog'i Oleyna 1L", ProductCategory.YOG, 1, 18_600),
+                ReceiptLineItem("musaffo_milk", "Sut Musaffo 3.2% 1L", ProductCategory.SUT, 2, 23_000),
+                ReceiptLineItem("eggs_10", "Tuxum 10 dona · C1", ProductCategory.ASOSIY, 1, 15_700),
+                ReceiptLineItem("tandir_non", "Issiq Tandir non", ProductCategory.ASOSIY, 1, 6_900)
+            )
+        ),
+        ScannedReceipt(
+            id = "rcpt_korzinka_2",
+            fiscalId = "FM-2026-77205",
+            storeId = "korzinka_yunusobod",
+            storeName = "Korzinka · Yunusobod",
+            dateLabel = "2 kun oldin · 18:45",
+            totalAmount = 118_500,
+            savedAmount = 14_200,
+            healthWarningCount = 1,
+            items = listOf(
+                ReceiptLineItem("beef_boneless", "Mol go'shti (suyaksiz) 1 kg", ProductCategory.GOSHT, 1, 98_500),
+                ReceiptLineItem("flash_energy", "Energetik ichimlik Flash 0.5L", ProductCategory.ICHIMLIK, 1, 10_900),
+                ReceiptLineItem("green_tea_95", "Ko'k choy 95 100g", ProductCategory.ICHIMLIK, 1, 9_100)
+            )
+        ),
+        ScannedReceipt(
+            id = "rcpt_baraka_3",
+            fiscalId = "FM-2026-64918",
+            storeId = "baraka_chilonzor",
+            storeName = "Baraka Market · Chilonzor",
+            dateLabel = "4 kun oldin · 15:10",
+            totalAmount = 41_000,
+            savedAmount = 11_700,
+            healthWarningCount = 0,
+            items = listOf(
+                ReceiptLineItem("president_butter", "Saryog' President 82% 200g", ProductCategory.SUT, 1, 21_500),
+                ReceiptLineItem("white_sugar", "Shakar oq 1 kg", ProductCategory.ASOSIY, 1, 14_700),
+                ReceiptLineItem("tandir_non", "Issiq Tandir non", ProductCategory.ASOSIY, 1, 4_800)
+            )
+        )
+    )
+
+    val initialWatchedProducts: Set<String> = setOf("oleyna_oil", "musaffo_milk", "beef_boneless")
+
+    val initialSmartNotifications: List<SmartNotification> = listOf(
+        SmartNotification(
+            id = "notif_nasiya_init",
+            type = SmartNotifType.NASIYA_CONFIRM,
+            title = "Yangi nasiya tasdiqlash kutilmoqda",
+            body = "Baraka Market · Chilonzor: Non, sut, shakar — 45 000 so'm (Ertaga). Tasdiqlang.",
+            timeLabel = "Hozirgina",
+            isUnread = true,
+            relatedId = "nasiya_eldor_1"
+        ),
+        SmartNotification(
+            id = "notif_deal_init",
+            type = SmartNotifType.EXPIRY_DEAL,
+            title = "Yaroqli chegirma -40% · Havas",
+            body = "Sut Musaffo 3.2% 1L — 6 900 so'm (3 kun muddati bor). Yaqin atrofda 6 dona qoldi.",
+            timeLabel = "25 daq oldin",
+            isUnread = true,
+            relatedId = "deal_havas_milk"
+        ),
+        SmartNotification(
+            id = "notif_price_init",
+            type = SmartNotifType.PRICE_WATCH,
+            title = "Kuzatilayotgan tovar arzonlashdi",
+            body = "Kungaboqar yog'i Oleyna 1L — Baraka Market'da 18 200 so'mga tushdi (-12%).",
+            timeLabel = "2 soat oldin",
+            isUnread = false,
+            relatedId = "oleyna_oil"
+        )
     )
 
     val dehqonMarkets: List<DehqonMarketStat> = listOf(

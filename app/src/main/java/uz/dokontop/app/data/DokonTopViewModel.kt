@@ -40,6 +40,9 @@ class DokonTopViewModel(application: Application) : AndroidViewModel(application
     private fun createInitialState(): DokonTopUiState {
         val now = System.currentTimeMillis() / 1000L
         val hhmm = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
+        val initialReceipts = SampleData.initialScannedReceipts
+        val totalSpent = initialReceipts.sumOf { it.totalAmount }
+        val totalSaved = initialReceipts.sumOf { it.savedAmount }
         return DokonTopUiState(
             lastCacheTime = hhmm,
             nowEpochSec = now,
@@ -49,11 +52,22 @@ class DokonTopViewModel(application: Application) : AndroidViewModel(application
             promotions = SampleData.initialPromotions,
             expiryDeals = SampleData.initialExpiryDeals,
             dealReservations = SampleData.initialDealReservations(now),
+            nasiyaRecords = SampleData.initialNasiyaRecords,
+            healthPreferences = HealthPreferences(),
+            scannedReceipts = initialReceipts,
+            watchedProductIds = SampleData.initialWatchedProducts,
+            smartNotifications = SampleData.initialSmartNotifications,
             dehqonMarkets = SampleData.dehqonMarkets,
             cartItems = SampleData.initialCart,
             favoriteProductIds = SampleData.initialFavorites,
             priceAlerts = SampleData.initialPriceAlerts,
             familyMembers = SampleData.initialFamilyMembers,
+            monthlyExpense = MonthlyExpenseSummary(
+                monthLabel = "Dekabr",
+                totalSpentUzs = totalSpent,
+                totalSavedUzs = totalSaved,
+                receiptsScanned = initialReceipts.size
+            ),
             silentPrompt = SilentShopperPrompt(
                 storeId = "havas_yunusobod",
                 storeName = "Havas · Yunusobod",
@@ -67,6 +81,9 @@ class DokonTopViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             val cached = cacheStore.loadOrNull() ?: return@launch
             _uiState.update { current ->
+                val restoredReceipts = cached.scannedReceipts ?: current.scannedReceipts
+                val restoredSpent = restoredReceipts.sumOf { it.totalAmount }.takeIf { it > 0 } ?: cached.totalSpentUzs
+                val restoredSaved = restoredReceipts.sumOf { it.savedAmount }.takeIf { it > 0 } ?: cached.totalSavedUzs
                 current.copy(
                     userPoints = cached.userPoints,
                     selectedDistrict = cached.selectedDistrict,
@@ -77,9 +94,14 @@ class DokonTopViewModel(application: Application) : AndroidViewModel(application
                     familyMembers = cached.familyMembers,
                     expiryDeals = cached.expiryDeals ?: current.expiryDeals,
                     dealReservations = cached.dealReservations ?: current.dealReservations,
+                    nasiyaRecords = cached.nasiyaRecords ?: current.nasiyaRecords,
+                    healthPreferences = cached.healthPreferences ?: current.healthPreferences,
+                    scannedReceipts = restoredReceipts,
+                    watchedProductIds = cached.watchedProductIds ?: current.watchedProductIds,
                     monthlyExpense = current.monthlyExpense.copy(
-                        totalSpentUzs = cached.totalSpentUzs,
-                        totalSavedUzs = cached.totalSavedUzs
+                        totalSpentUzs = restoredSpent,
+                        totalSavedUzs = restoredSaved,
+                        receiptsScanned = restoredReceipts.size
                     )
                 )
             }
@@ -153,6 +175,12 @@ class DokonTopViewModel(application: Application) : AndroidViewModel(application
                 else -> StoreTier.AMBER
             }
 
+            val noReceiptViolations = storeAlerts.count {
+                it.alertType == AlertType.NO_RECEIPT &&
+                    (it.status == AlertStatus.PUBLIC_OVERDUE || it.status == AlertStatus.PRIVATE_24H)
+            }
+            val honestReceiptCompliant = overdueCount == 0 && noReceiptViolations == 0 && effectiveQuality >= 4.4
+
             StoreComputedMetrics(
                 store = store,
                 effectiveQualityRating = (effectiveQuality * 10.0).roundToInt() / 10.0,
@@ -162,7 +190,8 @@ class DokonTopViewModel(application: Application) : AndroidViewModel(application
                 resolvedRecentCount = resolvedRecentCount,
                 nominations = emptyList(),
                 tier = tier,
-                cartTotalUzs = cartTotal
+                cartTotalUzs = cartTotal,
+                hasHonestReceiptBadge = honestReceiptCompliant
             )
         }
 
@@ -595,6 +624,22 @@ class DokonTopViewModel(application: Application) : AndroidViewModel(application
             }
 
             val prodName = state.products.firstOrNull { it.id == productId }?.name ?: "Mahsulot"
+            val storeName = state.stores.firstOrNull { it.id == storeId }?.fullTitle ?: "Do'kon"
+            val updatedNotifs = if (productId in state.watchedProductIds) {
+                listOf(
+                    SmartNotification(
+                        id = "notif_price_${System.currentTimeMillis()}",
+                        type = SmartNotifType.PRICE_WATCH,
+                        title = "Narx yangilandi · $prodName",
+                        body = "$storeName narxni ${formatSom(newPriceUzs)} ga tushirdi.",
+                        timeLabel = "Hozirgina",
+                        isUnread = true,
+                        relatedId = productId
+                    )
+                ) + state.smartNotifications
+            } else {
+                state.smartNotifications
+            }
             val msg = if (recoveredDelta > 0) {
                 "$prodName narxi ${formatSom(newPriceUzs)} ga tushirildi · $recoveredDelta ta savat qaytarildi ✓"
             } else {
@@ -603,6 +648,7 @@ class DokonTopViewModel(application: Application) : AndroidViewModel(application
             state.copy(
                 products = updatedProducts,
                 recoveredBasketsByStore = updatedRecoveredMap,
+                smartNotifications = updatedNotifs,
                 snackbarMessage = msg
             )
         }
@@ -728,8 +774,24 @@ class DokonTopViewModel(application: Application) : AndroidViewModel(application
 
         _uiState.update { current ->
             val reachText = if (notifyNearbyRadius) " · ~420 yaqin xaridorga xabar yuborildi" else ""
+            val updatedNotifs = if (notifyNearbyRadius || product.id in current.watchedProductIds) {
+                listOf(
+                    SmartNotification(
+                        id = "notif_deal_${System.currentTimeMillis()}",
+                        type = SmartNotifType.EXPIRY_DEAL,
+                        title = "Yaroqli chegirma -$pct% · ${store.name}",
+                        body = "${product.name} ${product.unitLabel} — ${formatSom(discountPriceUzs)} ($safeDays kun muddati bor, $safeQty dona).",
+                        timeLabel = "Hozirgina",
+                        isUnread = true,
+                        relatedId = newDeal.id
+                    )
+                ) + current.smartNotifications
+            } else {
+                current.smartNotifications
+            }
             current.copy(
                 expiryDeals = listOf(newDeal) + current.expiryDeals,
+                smartNotifications = updatedNotifs,
                 snackbarMessage = "Yaroqli chegirma (-$pct%) e'lon qilindi$reachText"
             )
         }
@@ -966,14 +1028,58 @@ class DokonTopViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun logSoliqQrReceipt(storeId: String, receiptTotalUzs: Int, estimatedSavingsUzs: Int) {
-        val storeName = _uiState.value.stores.firstOrNull { it.id == storeId }?.fullTitle ?: "Havas · Yunusobod"
-        _uiState.update { state ->
-            state.copy(
-                userPoints = state.userPoints + 15,
-                monthlyExpense = state.monthlyExpense.copy(
-                    totalSpentUzs = state.monthlyExpense.totalSpentUzs + receiptTotalUzs,
-                    totalSavedUzs = state.monthlyExpense.totalSavedUzs + estimatedSavingsUzs,
-                    receiptsScanned = state.monthlyExpense.receiptsScanned + 1
+        val sampleItems = listOf(
+            ReceiptLineItem("oleyna_oil", "Kungaboqar yog'i Oleyna 1L", ProductCategory.YOG, 1, 18_600),
+            ReceiptLineItem("musaffo_milk", "Sut Musaffo 3.2% 1L", ProductCategory.SUT, 1, 11_500),
+            ReceiptLineItem("flash_energy", "Energetik ichimlik Flash 0.5L", ProductCategory.ICHIMLIK, 1, 9_700),
+            ReceiptLineItem("tandir_non", "Issiq Tandir non", ProductCategory.ASOSIY, 1, (receiptTotalUzs - 39_800).coerceAtLeast(4_500))
+        )
+        logDetailedSoliqReceipt(
+            storeId = storeId,
+            fiscalId = "FM-2026-${(10000..99999).random()}",
+            items = sampleItems,
+            estimatedSavingsUzs = estimatedSavingsUzs
+        )
+    }
+
+    fun logDetailedSoliqReceipt(
+        storeId: String,
+        fiscalId: String,
+        items: List<ReceiptLineItem>,
+        estimatedSavingsUzs: Int
+    ): ScannedReceipt {
+        val state = _uiState.value
+        val storeName = state.stores.firstOrNull { it.id == storeId }?.fullTitle ?: "Havas · Yunusobod"
+        val totalAmount = items.sumOf { it.price }.coerceAtLeast(1_000)
+        val productMap = state.products.associateBy { it.id }
+        val warningCount = items.count { line ->
+            val p = line.productId?.let { productMap[it] }
+            p != null && evaluateHealthWarnings(p, state.healthPreferences).severity != HealthSeverity.SAFE
+        }
+        val hhmm = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
+        val receipt = ScannedReceipt(
+            id = "rcpt_${System.currentTimeMillis()}",
+            fiscalId = fiscalId,
+            storeId = storeId,
+            storeName = storeName,
+            dateLabel = "Bugun · $hhmm",
+            totalAmount = totalAmount,
+            items = items,
+            healthWarningCount = warningCount,
+            savedAmount = estimatedSavingsUzs
+        )
+
+        _uiState.update { current ->
+            val updatedReceipts = listOf(receipt) + current.scannedReceipts
+            val nextSpent = updatedReceipts.sumOf { it.totalAmount }
+            val nextSaved = updatedReceipts.sumOf { it.savedAmount }
+            current.copy(
+                scannedReceipts = updatedReceipts,
+                userPoints = current.userPoints + 15,
+                monthlyExpense = current.monthlyExpense.copy(
+                    totalSpentUzs = nextSpent,
+                    totalSavedUzs = nextSaved,
+                    receiptsScanned = updatedReceipts.size
                 ),
                 silentPrompt = SilentShopperPrompt(
                     storeId = storeId,
@@ -981,10 +1087,249 @@ class DokonTopViewModel(application: Application) : AndroidViewModel(application
                     visitText = "Hozirgina $storeName chekini skaner qildingiz — sifat va narx qanday edi?",
                     isQrVerified = true
                 ),
-                snackbarMessage = "Soliq QR chek saqlandi: ${formatSom(receiptTotalUzs)} (+15 ball)"
+                snackbarMessage = "QR-chek arxivga saqlandi: ${formatSom(totalAmount)} (+15 ball)"
             )
         }
         persistAsync()
+        return receipt
+    }
+
+    fun reportNoReceipt(storeId: String, note: String = "") {
+        val now = System.currentTimeMillis() / 1000L
+        val storeTitle = _uiState.value.stores.firstOrNull { it.id == storeId }?.fullTitle ?: "Do'kon"
+        val alert = QualityAlert(
+            id = "alert_noreceipt_${now}_${(100..999).random()}",
+            storeId = storeId,
+            productName = "Kassir nazorati: QR-chek berilmadi",
+            visualType = ProductVisualType.BREAD,
+            alertType = AlertType.NO_RECEIPT,
+            note = note.trim().ifBlank {
+                "Xaridor to'lovdan so'ng fiskal QR-chek berilmaganini bildirdi. Kassa intizomini tekshiring."
+            },
+            createdEpochSec = now,
+            deadlineEpochSec = now + 24 * 3600L,
+            status = AlertStatus.PRIVATE_24H,
+            submittedByCurrentUser = true
+        )
+        _uiState.update { state ->
+            state.copy(
+                alerts = listOf(alert) + state.alerts,
+                userPoints = state.userPoints + 10,
+                activeBusinessStoreId = storeId,
+                snackbarMessage = "$storeTitle egasiga \"QR-chek berilmadi\" yopiq xabari yuborildi (+10 ball)"
+            )
+        }
+        persistAsync()
+    }
+
+    // ---------- STAGE 1: AQLLI NASIYA DAFTARI (2-WAY B2B <-> B2C) ----------
+
+    fun addNasiyaRecord(
+        storeId: String,
+        customerName: String,
+        customerPhone: String,
+        isCurrentShopper: Boolean,
+        itemsSummary: String,
+        amount: Int,
+        dueDays: Int
+    ): Boolean {
+        val cleanName = customerName.trim()
+        val cleanItems = itemsSummary.trim()
+        if (cleanName.isEmpty() || amount < 500) return false
+        val state = _uiState.value
+        val storeName = state.stores.firstOrNull { it.id == storeId }?.fullTitle ?: "Baraka Market · Chilonzor"
+        val dueLabel = when (dueDays) {
+            1 -> "Ertaga"
+            else -> "$dueDays kun qoldi"
+        }
+        val hhmm = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
+        val record = NasiyaRecord(
+            id = "nasiya_${System.currentTimeMillis()}",
+            storeId = storeId,
+            storeName = storeName,
+            customerName = cleanName,
+            customerPhone = customerPhone.ifBlank { "+998 90 123-45-67" },
+            isCurrentShopper = isCurrentShopper,
+            itemsSummary = cleanItems.ifBlank { "Kundalik oziq-ovqat" },
+            amount = amount,
+            createdDateLabel = "Bugun $hhmm",
+            dueDateLabel = dueLabel,
+            daysUntilDue = dueDays,
+            status = NasiyaStatus.PENDING_CONFIRMATION,
+            reminderSent = false,
+            trustScore = if (isCurrentShopper) 94 else 90
+        )
+
+        _uiState.update { current ->
+            val updatedNotifs = if (isCurrentShopper) {
+                listOf(
+                    SmartNotification(
+                        id = "notif_nasiya_${System.currentTimeMillis()}",
+                        type = SmartNotifType.NASIYA_CONFIRM,
+                        title = "Yangi nasiya yozuvi · Tasdiqlang",
+                        body = "$storeName: ${record.itemsSummary} — ${formatSom(amount)} ($dueLabel).",
+                        timeLabel = "Hozirgina",
+                        isUnread = true,
+                        relatedId = record.id
+                    )
+                ) + current.smartNotifications
+            } else {
+                current.smartNotifications
+            }
+            current.copy(
+                nasiyaRecords = listOf(record) + current.nasiyaRecords,
+                smartNotifications = updatedNotifs,
+                snackbarMessage = if (isCurrentShopper) {
+                    "Nasiya saqlandi · Xaridorga tasdiqlash xabari yuborildi"
+                } else {
+                    "$cleanName uchun ${formatSom(amount)} nasiya yozildi"
+                }
+            )
+        }
+        persistAsync()
+        return true
+    }
+
+    fun confirmNasiyaByShopper(recordId: String) {
+        _uiState.update { state ->
+            val updated = state.nasiyaRecords.map { r ->
+                if (r.id == recordId) r.copy(status = NasiyaStatus.ACTIVE, disputeNote = null) else r
+            }
+            state.copy(
+                nasiyaRecords = updated,
+                userPoints = state.userPoints + 5,
+                snackbarMessage = "Nasiya tasdiqlandi ✓ · Do'kon daftarida yangilandi (+5 ball)"
+            )
+        }
+        persistAsync()
+    }
+
+    fun disputeNasiyaByShopper(recordId: String, reason: String) {
+        val cleanReason = reason.trim().ifBlank { "Summa yoki mahsulotlar ro'yxatida tafovut bor" }
+        _uiState.update { state ->
+            val updated = state.nasiyaRecords.map { r ->
+                if (r.id == recordId) r.copy(disputeNote = cleanReason) else r
+            }
+            state.copy(
+                nasiyaRecords = updated,
+                snackbarMessage = "Xatolik belgilandi · Do'kon egasiga ko'rinadi"
+            )
+        }
+        persistAsync()
+    }
+
+    fun sendPoliteNasiyaReminder(recordId: String) {
+        _uiState.update { state ->
+            val target = state.nasiyaRecords.firstOrNull { it.id == recordId } ?: return@update state
+            val updated = state.nasiyaRecords.map { r ->
+                if (r.id == recordId) r.copy(reminderSent = true) else r
+            }
+            val newNotif = SmartNotification(
+                id = "notif_rem_${System.currentTimeMillis()}",
+                type = SmartNotifType.NASIYA_REMINDER,
+                title = "Muloyim eslatma · ${target.storeName}",
+                body = "Assalomu alaykum! ${target.itemsSummary} (${formatSom(target.amount)}) bo'yicha nasiya muddati (${target.dueDateLabel}) eslatilmoqda.",
+                timeLabel = "Hozirgina",
+                isUnread = true,
+                relatedId = target.id
+            )
+            state.copy(
+                nasiyaRecords = updated,
+                smartNotifications = listOf(newNotif) + state.smartNotifications,
+                snackbarMessage = "${target.customerName}ga muloyim DokonTop eslatmasi yuborildi ✓"
+            )
+        }
+        persistAsync()
+    }
+
+    fun markNasiyaPaid(recordId: String) {
+        _uiState.update { state ->
+            val target = state.nasiyaRecords.firstOrNull { it.id == recordId }
+            val updated = state.nasiyaRecords.map { r ->
+                if (r.id == recordId) {
+                    r.copy(
+                        status = NasiyaStatus.PAID,
+                        trustScore = (r.trustScore + 2).coerceAtMost(100),
+                        disputeNote = null
+                    )
+                } else r
+            }
+            state.copy(
+                nasiyaRecords = updated,
+                snackbarMessage = "${target?.customerName ?: "Mijoz"} nasiyasi to'landi ✓ · Ishonch bali +2"
+            )
+        }
+        persistAsync()
+    }
+
+    // ---------- STAGE 1: SOG'LIQ PASPORTI & AQLLI BILDIRISHNOMALAR ----------
+
+    fun updateHealthPreferences(updated: HealthPreferences) {
+        _uiState.update { state ->
+            state.copy(
+                healthPreferences = updated,
+                snackbarMessage = "Sog'liq pasporti mezonlari yangilandi ✓"
+            )
+        }
+        persistAsync()
+    }
+
+    fun toggleWatchProduct(productId: String) {
+        _uiState.update { state ->
+            val prodName = state.products.firstOrNull { it.id == productId }?.name ?: "Mahsulot"
+            val isWatched = productId in state.watchedProductIds
+            val nextSet = if (isWatched) state.watchedProductIds - productId else state.watchedProductIds + productId
+            val nextNotifs = if (!isWatched) {
+                listOf(
+                    SmartNotification(
+                        id = "notif_watch_${System.currentTimeMillis()}",
+                        type = SmartNotifType.PRICE_WATCH,
+                        title = "Narx kuzatuvi yoqildi",
+                        body = "$prodName arzonlashsa yoki Yaroqli chegirma chiqsa darhol xabar beramiz.",
+                        timeLabel = "Hozirgina",
+                        isUnread = true,
+                        relatedId = productId
+                    )
+                ) + state.smartNotifications
+            } else {
+                state.smartNotifications
+            }
+            state.copy(
+                watchedProductIds = nextSet,
+                smartNotifications = nextNotifs,
+                snackbarMessage = if (isWatched) "$prodName kuzatuvdan olindi" else "$prodName narx kuzatuviga qo'shildi ✓"
+            )
+        }
+        persistAsync()
+    }
+
+    fun markAllNotificationsRead() {
+        _uiState.update { state ->
+            state.copy(
+                smartNotifications = state.smartNotifications.map { it.copy(isUnread = false) }
+            )
+        }
+    }
+
+    fun getExpiringBatchReminders(storeId: String): List<ExpiringBatchReminder> {
+        return listOf(
+            ExpiringBatchReminder(
+                id = "batch_milk_$storeId",
+                storeId = storeId,
+                productId = "musaffo_milk",
+                productName = "Sut Musaffo 3.2% · 1L",
+                daysLeft = 4,
+                qty = 12
+            ),
+            ExpiringBatchReminder(
+                id = "batch_butter_$storeId",
+                storeId = storeId,
+                productId = "president_butter",
+                productName = "Saryog' President 82% · 200g",
+                daysLeft = 5,
+                qty = 6
+            )
+        )
     }
 
     // ---------- CART, FAVORITES, PRICE ALERTS & OILAM ----------

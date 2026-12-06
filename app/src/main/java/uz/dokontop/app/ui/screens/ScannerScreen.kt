@@ -103,11 +103,18 @@ import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.common.InputImage
 import uz.dokontop.app.data.AlertType
 import uz.dokontop.app.data.DiscountStatus
+import uz.dokontop.app.data.HealthPreferences
 import uz.dokontop.app.data.Product
+import uz.dokontop.app.data.ProductCategory
+import uz.dokontop.app.data.ReceiptLineItem
+import uz.dokontop.app.data.ScannedReceipt
 import uz.dokontop.app.data.ScannerMode
 import uz.dokontop.app.data.StoreComputedMetrics
+import uz.dokontop.app.ui.components.CompactHealthScanBadge
+import uz.dokontop.app.ui.components.NoReceiptReportSheet
 import uz.dokontop.app.ui.components.ProductThumbnail
 import uz.dokontop.app.ui.components.ProductVisualType
+import uz.dokontop.app.ui.components.ReceiptAnalysisModalSheet
 import uz.dokontop.app.ui.components.StatusPill
 import uz.dokontop.app.ui.components.rememberCapturedBitmap
 import uz.dokontop.app.ui.theme.DokonColors
@@ -125,6 +132,7 @@ fun ScannerScreen(
     preselectedStoreId: String? = null,
     storeMetrics: List<StoreComputedMetrics>,
     products: List<Product>,
+    healthPreferences: HealthPreferences,
     onClose: () -> Unit,
     onSubmitReport: (
         storeId: String,
@@ -135,6 +143,14 @@ fun ScannerScreen(
         photoPath: String?
     ) -> Unit,
     onLogSoliqReceipt: (storeId: String, totalUzs: Int, savedUzs: Int) -> Unit,
+    onLogDetailedReceipt: (
+        storeId: String,
+        fiscalId: String,
+        items: List<ReceiptLineItem>,
+        savedUzs: Int
+    ) -> ScannedReceipt,
+    onSilentRateStore: (storeId: String, qualityPositive: Boolean) -> Unit,
+    onReportNoReceipt: (storeId: String, note: String) -> Unit,
     onOpenProduct: (String) -> Unit
 ) {
     BackHandler(onBack = onClose)
@@ -182,10 +198,12 @@ fun ScannerScreen(
     var showStorePicker by remember { mutableStateOf(false) }
     var showDemoSheet by remember { mutableStateOf(false) }
     var showReportConfirmSheet by remember { mutableStateOf(false) }
+    var showNoReceiptSheet by remember { mutableStateOf(false) }
+    var analyzedReceipt by remember { mutableStateOf<ScannedReceipt?>(null) }
     var scannedBarcodeProduct by remember { mutableStateOf<Product?>(null) }
     var lastDecodedBarcodeLabel by remember { mutableStateOf<String?>(null) }
     var scannedReceiptStoreId by remember { mutableStateOf<String?>(null) }
-    var scannedReceiptTotal by remember { mutableIntStateOf(128_400) }
+    var scannedReceiptTotal by remember { mutableIntStateOf(64_200) }
 
     // Pre-selected product & real captured photo in confirmation sheet
     var reportProductName by remember { mutableStateOf("Sut Musaffo 3.2% · 1L") }
@@ -646,6 +664,11 @@ fun ScannerScreen(
                             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                             color = DokonColors.QualityGreenDark
                         )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        CompactHealthScanBadge(
+                            product = prod,
+                            preferences = healthPreferences
+                        )
                     }
                 }
             }
@@ -691,9 +714,20 @@ fun ScannerScreen(
                         Spacer(modifier = Modifier.height(12.dp))
                         Button(
                             onClick = {
-                                onLogSoliqReceipt(storeId, scannedReceiptTotal, estSavings)
+                                val demoItems = listOf(
+                                    ReceiptLineItem("oleyna_oil", "Kungaboqar yog'i Oleyna 1L", ProductCategory.YOG, 1, 18_600),
+                                    ReceiptLineItem("musaffo_milk", "Sut Musaffo 3.2% 1L", ProductCategory.SUT, 1, 11_500),
+                                    ReceiptLineItem("flash_energy", "Energetik ichimlik Flash 0.5L", ProductCategory.ICHIMLIK, 1, 9_700),
+                                    ReceiptLineItem("eggs_10", "Tuxum 10 dona · C1", ProductCategory.ASOSIY, 1, (scannedReceiptTotal - 39_800).coerceAtLeast(15_200))
+                                )
+                                val saved = onLogDetailedReceipt(
+                                    storeId,
+                                    "FM-2026-${(10000..99999).random()}",
+                                    demoItems,
+                                    estSavings
+                                )
                                 scannedReceiptStoreId = null
-                                onClose()
+                                analyzedReceipt = saved
                             },
                             shape = CircleShape,
                             colors = ButtonDefaults.buttonColors(
@@ -703,9 +737,10 @@ fun ScannerScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(46.dp)
+                                .testTag("save_and_analyze_receipt_button")
                         ) {
                             Text(
-                                text = "Chekni saqlash va baholash",
+                                text = "Chekni tahlil qilish va saqlash",
                                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold)
                             )
                         }
@@ -814,6 +849,35 @@ fun ScannerScreen(
                 color = Color.White.copy(alpha = 0.65f),
                 maxLines = 1
             )
+
+            if (selectedMode == ScannerMode.SCANNER) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Surface(
+                    onClick = { showNoReceiptSheet = true },
+                    shape = CircleShape,
+                    color = Color.White.copy(alpha = 0.10f),
+                    border = BorderStroke(1.dp, DokonColors.SoftCoral.copy(alpha = 0.55f)),
+                    modifier = Modifier.testTag("scanner_no_receipt_button")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Warning,
+                            contentDescription = null,
+                            tint = DokonColors.SoftCoral,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Menga chek berilmadi",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                            color = Color.White
+                        )
+                    }
+                }
+            }
         }
     }
 
@@ -932,20 +996,67 @@ fun ScannerScreen(
                     }
                 )
                 DemoActionRow(
-                    title = "3. Soliq QR chek skanerlash",
-                    subtitle = "Xarajatlarni saqlash (+15 ball) + 3x ta'sirli tezkor baholash",
+                    title = "3. Energetik (Sog'liq pasporti testi)",
+                    subtitle = "55 g shakar, yuqori kofein va E211/E150d bo'yicha jonli ogohlantirish",
+                    icon = Icons.Rounded.Warning,
+                    onClick = {
+                        selectedMode = ScannerMode.SCANNER
+                        scannedReceiptStoreId = null
+                        val flash = products.firstOrNull { it.id == "flash_energy" }
+                        lastDecodedBarcodeLabel = flash?.barcode ?: "4600682401552"
+                        scannedBarcodeProduct = flash
+                        showDemoSheet = false
+                    }
+                )
+                DemoActionRow(
+                    title = "4. Soliq QR chek (Demo)",
+                    subtitle = "Raqamli kafolat arxivi + Oylik ro'zg'or byudjeti + 3x baho (+15 ball)",
                     icon = Icons.Rounded.ReceiptLong,
                     onClick = {
                         selectedMode = ScannerMode.SCANNER
                         scannedBarcodeProduct = null
-                        scannedReceiptTotal = 128_400
-                        scannedReceiptStoreId = activeStore?.store?.id ?: "havas_yunusobod"
                         showDemoSheet = false
+                        val targetStoreId = activeStore?.store?.id ?: "havas_yunusobod"
+                        val demoItems = listOf(
+                            ReceiptLineItem("oleyna_oil", "Kungaboqar yog'i Oleyna 1L", ProductCategory.YOG, 1, 18_600),
+                            ReceiptLineItem("musaffo_milk", "Sut Musaffo 3.2% 1L", ProductCategory.SUT, 1, 11_500),
+                            ReceiptLineItem("flash_energy", "Energetik ichimlik Flash 0.5L", ProductCategory.ICHIMLIK, 1, 9_700),
+                            ReceiptLineItem("eggs_10", "Tuxum 10 dona · C1", ProductCategory.ASOSIY, 1, 15_700),
+                            ReceiptLineItem("tandir_non", "Issiq Tandir non", ProductCategory.ASOSIY, 1, 4_500)
+                        )
+                        analyzedReceipt = onLogDetailedReceipt(
+                            targetStoreId,
+                            "FM-2026-${(10000..99999).random()}",
+                            demoItems,
+                            7_400
+                        )
                     }
                 )
                 Spacer(modifier = Modifier.height(20.dp))
             }
         }
+    }
+
+    analyzedReceipt?.let { receipt ->
+        ReceiptAnalysisModalSheet(
+            receipt = receipt,
+            onDismiss = { analyzedReceipt = null },
+            onSilentRate = { qualityPositive ->
+                onSilentRateStore(receipt.storeId, qualityPositive)
+            }
+        )
+    }
+
+    if (showNoReceiptSheet) {
+        NoReceiptReportSheet(
+            storeName = activeStore?.store?.fullTitle ?: "Do'kon",
+            onDismiss = { showNoReceiptSheet = false },
+            onSubmit = { note ->
+                onReportNoReceipt(activeStore?.store?.id ?: "havas_yunusobod", note)
+                showNoReceiptSheet = false
+                onClose()
+            }
+        )
     }
 
     // Live Photo Confirmation Sheet (Expired / Overpriced) with real captured JPEG preview

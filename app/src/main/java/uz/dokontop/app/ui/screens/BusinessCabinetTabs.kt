@@ -63,11 +63,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import uz.dokontop.app.data.NasiyaRecord
 import uz.dokontop.app.data.NeighborhoodBenchmark
 import uz.dokontop.app.data.NeighborhoodDemandStats
 import uz.dokontop.app.data.StoreComputedMetrics
 import uz.dokontop.app.data.StoreNomination
 import uz.dokontop.app.data.StoreRoiStats
+import uz.dokontop.app.ui.components.BusinessNasiyaLedgerSheet
+import uz.dokontop.app.ui.components.BusinessNasiyaSummaryCard
 import uz.dokontop.app.ui.components.CrispCard
 import uz.dokontop.app.ui.components.ExpandableText
 import uz.dokontop.app.ui.components.StatusPill
@@ -84,18 +87,39 @@ internal fun BusinessStoreAnalyticsTab(
     benchmarks: List<NeighborhoodBenchmark>,
     demandStats: NeighborhoodDemandStats,
     roiStats: StoreRoiStats,
+    nasiyaRecords: List<NasiyaRecord>,
     onUpdateProductPrice: (productId: String, newPriceUzs: Int) -> Unit,
-    onUpdateStoreInfo: (workingHours: String, phone: String, isOpen: Boolean) -> Unit
+    onUpdateStoreInfo: (workingHours: String, phone: String, isOpen: Boolean) -> Unit,
+    onAddNasiyaRecord: (
+        storeId: String,
+        customerName: String,
+        customerPhone: String,
+        isCurrentShopper: Boolean,
+        itemsSummary: String,
+        amount: Int,
+        dueDays: Int
+    ) -> Boolean,
+    onSendNasiyaReminder: (String) -> Unit,
+    onMarkNasiyaPaid: (String) -> Unit
 ) {
     var editingBenchmark by remember { mutableStateOf<NeighborhoodBenchmark?>(null) }
     var showEditStoreSheet by remember { mutableStateOf(false) }
     var showTariffSheet by remember { mutableStateOf(false) }
+    var showNasiyaLedgerSheet by remember { mutableStateOf(false) }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 124.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        // 0. Aqlli Nasiya Daftari Summary Card (Stage 1)
+        item {
+            BusinessNasiyaSummaryCard(
+                records = nasiyaRecords,
+                onOpenLedger = { showNasiyaLedgerSheet = true }
+            )
+        }
+
         // 1. "Mahalla talabi (500 m radius)" Card
         item {
             CrispCard(cornerRadius = 20.dp) {
@@ -603,6 +627,18 @@ internal fun BusinessStoreAnalyticsTab(
                 }
             }
         }
+    }
+
+    if (showNasiyaLedgerSheet) {
+        BusinessNasiyaLedgerSheet(
+            storeId = metric.store.id,
+            storeName = metric.store.fullTitle,
+            records = nasiyaRecords,
+            onDismiss = { showNasiyaLedgerSheet = false },
+            onAddRecord = onAddNasiyaRecord,
+            onSendPoliteReminder = onSendNasiyaReminder,
+            onMarkPaid = onMarkNasiyaPaid
+        )
     }
 
     // Live Price Update Dialog with 1-tap "Atrof narxiga tenglash" chip

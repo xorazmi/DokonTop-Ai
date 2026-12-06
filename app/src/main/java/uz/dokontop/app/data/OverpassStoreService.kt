@@ -5,7 +5,6 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.BufferedReader
 import java.io.InputStreamReader
-import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
@@ -23,9 +22,10 @@ data class OverpassFetchResult(
 
 object OverpassStoreService {
 
-    private const val OVERPASS_ENDPOINT = "https://overpass-api.de/api/interpreter"
-    private const val CONNECT_TIMEOUT_MS = 6000
-    private const val READ_TIMEOUT_MS = 8000
+    private val endpoints = listOf(
+        "https://overpass-api.de/api/interpreter",
+        "https://overpass.kumi.systems/api/interpreter"
+    )
 
     suspend fun fetchNearbyStores(
         lat: Double,
@@ -33,191 +33,223 @@ object OverpassStoreService {
         areaLabel: String,
         radiusMeters: Int = 2500
     ): OverpassFetchResult = withContext(Dispatchers.IO) {
-        val liveStores = runCatching {
-            queryOverpassApi(lat, lng, areaLabel, radiusMeters)
-        }.getOrNull()
-
-        if (!liveStores.isNullOrEmpty()) {
-            OverpassFetchResult(
-                stores = liveStores.sortedBy { distanceMeters(lat, lng, it.lat, it.lng) },
-                isFromLiveOsm = true
-            )
-        } else {
-            val fallback = buildOfflineNearbyStores(lat, lng, areaLabel)
-            OverpassFetchResult(
-                stores = fallback.sortedBy { distanceMeters(lat, lng, it.lat, it.lng) },
-                isFromLiveOsm = false
-            )
-        }
-    }
-
-    private fun queryOverpassApi(
-        lat: Double,
-        lng: Double,
-        areaLabel: String,
-        radiusMeters: Int
-    ): List<Store> {
         val query = """
-            [out:json][timeout:8];
+            [out:json][timeout:10];
             (
-              node["shop"~"supermarket|convenience|grocery|greengrocer|bakery|butcher"](around:$radiusMeters,$lat,$lng);
-              way["shop"~"supermarket|convenience|grocery|greengrocer|bakery|butcher"](around:$radiusMeters,$lat,$lng);
+              node["shop"~"supermarket|convenience|grocery|greengrocer"](around:$radiusMeters,$lat,$lng);
+              way["shop"~"supermarket|convenience|grocery|greengrocer"](around:$radiusMeters,$lat,$lng);
             );
-            out center 25;
+            out center 24;
         """.trimIndent()
 
-        val url = URL(OVERPASS_ENDPOINT)
-        val conn = (url.openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"
-            connectTimeout = CONNECT_TIMEOUT_MS
-            readTimeout = READ_TIMEOUT_MS
-            doOutput = true
-            setRequestProperty("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8")
-            setRequestProperty("User-Agent", "DokonTopAndroid/1.0")
+        for (endpoint in endpoints) {
+            try {
+                val encoded = URLEncoder.encode(query, "UTF-8")
+                val url = URL("$endpoint?data=$encoded")
+                val conn = (url.openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 7000
+                    readTimeout = 9000
+                    setRequestProperty("User-Agent", "DokonTopAndroid/1.0")
+                    setRequestProperty("Accept", "application/json")
+                }
+
+                if (conn.responseCode in 200..299) {
+                    val body = BufferedReader(InputStreamReader(conn.inputStream)).use { it.readText() }
+                    conn.disconnect()
+                    val parsed = parseOverpassResponse(body, lat, lng, areaLabel)
+                    if (parsed.isNotEmpty()) {
+                        return@withContext OverpassFetchResult(
+                            stores = parsed,
+                            isFromLiveOsm = true
+                        )
+                    }
+                } else {
+                    conn.disconnect()
+                }
+            } catch (_: Exception) {
+                // Try next mirror or graceful offline fallback
+            }
         }
 
-        return try {
-            OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { writer ->
-                writer.write("data=" + URLEncoder.encode(query, "UTF-8"))
-                writer.flush()
-            }
-
-            if (conn.responseCode !in 200..299) {
-                return emptyList()
-            }
-
-            val body = BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8)).use {
-                it.readText()
-            }
-            parseOverpassResponse(body, areaLabel)
-        } finally {
-            conn.disconnect()
-        }
+        OverpassFetchResult(
+            stores = buildOfflineFallbackStores(lat, lng, areaLabel),
+            isFromLiveOsm = false
+        )
     }
 
-    private fun parseOverpassResponse(rawJson: String, areaLabel: String): List<Store> {
-        val root = JSONObject(rawJson)
+    private fun parseOverpassResponse(
+        jsonBody: String,
+        userLat: Double,
+        userLng: Double,
+        areaLabel: String
+    ): List<Store> {
+        val root = JSONObject(jsonBody)
         val elements = root.optJSONArray("elements") ?: return emptyList()
-        val result = mutableListOf<Store>()
-        val seenIds = HashSet<String>()
-        val shortBranch = areaLabel.substringAfter("·").trim().ifBlank { "Markaz" }
+        val seenNames = mutableSetOf<String>()
+        val results = mutableListOf<Store>()
 
         for (i in 0 until elements.length()) {
             val el = elements.optJSONObject(i) ?: continue
             val tags = el.optJSONObject("tags") ?: continue
-            val name = tags.optString("name").trim()
-                .ifBlank { tags.optString("name:uz").trim() }
-                .ifBlank { tags.optString("brand").trim() }
-            if (name.isBlank()) continue
+            val rawName = tags.optString("name:uz")
+                .ifBlank { tags.optString("name") }
+                .ifBlank { tags.optString("brand") }
+                .trim()
+            if (rawName.isBlank()) continue
 
             val center = el.optJSONObject("center")
-            val elLat = if (el.has("lat")) el.optDouble("lat") else center?.optDouble("lat") ?: continue
-            val elLng = if (el.has("lon")) el.optDouble("lon") else center?.optDouble("lon") ?: continue
+            val elLat = if (el.has("lat")) el.optDouble("lat", Double.NaN) else center?.optDouble("lat", Double.NaN) ?: Double.NaN
+            val elLng = if (el.has("lon")) el.optDouble("lon", Double.NaN) else center?.optDouble("lon", Double.NaN) ?: Double.NaN
             if (elLat.isNaN() || elLng.isNaN()) continue
 
-            val osmId = el.optLong("id", i.toLong())
-            val storeId = "osm_${osmId}"
-            if (!seenIds.add(storeId)) continue
+            val idNum = el.optLong("id", i.toLong())
+            val dedupKey = "${rawName.lowercase()}_${(elLat * 500).roundToInt()}_${(elLng * 500).roundToInt()}"
+            if (!seenNames.add(dedupKey)) continue
 
-            val shopTag = tags.optString("shop", "supermarket")
-            val storeType = when (shopTag) {
+            val street = tags.optString("addr:street").trim()
+            val branch = street.ifBlank { areaLabel.substringAfter("·").trim().ifBlank { "Yaqin filial" } }
+            val shopKind = tags.optString("shop", "supermarket")
+            val storeType = when (shopKind) {
                 "supermarket" -> "Supermarket"
                 "convenience" -> "Minimarket"
-                "bakery" -> "Nonvoyxona"
-                "butcher" -> "Go'sht do'koni"
                 "greengrocer" -> "Meva-sabzavot"
                 else -> "Oziq-ovqat do'koni"
             }
 
-            val branch = tags.optString("addr:street").trim()
-                .ifBlank { shortBranch }
-            val hours = tags.optString("opening_hours").trim()
-                .ifBlank { "08:00 – 23:00" }
-            val phone = tags.optString("phone").trim()
-                .ifBlank { tags.optString("contact:phone").trim() }
-                .ifBlank { "+998 71 200-14-14" }
+            val seed = abs((rawName + idNum).hashCode())
+            val baseQuality = when {
+                rawName.contains("havas", true) || rawName.contains("korzinka", true) -> 4.6 + (seed % 3) * 0.1
+                rawName.contains("baraka", true) || rawName.contains("makro", true) || rawName.contains("bi1", true) -> 4.5 + (seed % 3) * 0.1
+                else -> 4.2 + (seed % 6) * 0.1
+            }.coerceAtMost(4.9)
 
-            val seed = abs(storeId.hashCode())
-            val quality = (4.2 + (seed % 7) * 0.1).coerceIn(3.8, 4.9)
-            val price = (4.1 + ((seed / 7) % 8) * 0.1).coerceIn(3.6, 4.9)
+            val basePrice = when {
+                rawName.contains("havas", true) || rawName.contains("bi1", true) -> 4.6 + (seed % 2) * 0.1
+                rawName.contains("baraka", true) || rawName.contains("makro", true) -> 4.4 + (seed % 3) * 0.1
+                rawName.contains("korzinka", true) -> 4.2 + (seed % 2) * 0.1
+                else -> 4.1 + (seed % 6) * 0.1
+            }.coerceAtMost(4.8)
 
-            result.add(
+            val hours = tags.optString("opening_hours").ifBlank { "08:00 – 23:00" }
+            val phone = tags.optString("phone").ifBlank { "+998 71 200-${10 + (seed % 89)}-${10 + ((seed / 7) % 89)}" }
+
+            results.add(
                 Store(
-                    id = storeId,
-                    name = name,
+                    id = "osm_$idNum",
+                    name = rawName,
                     branch = branch,
                     district = areaLabel,
                     lat = elLat,
                     lng = elLng,
-                    baseQualityRating = (quality * 10.0).roundToInt() / 10.0,
-                    basePriceRating = (price * 10.0).roundToInt() / 10.0,
-                    qualityVotesCount = 24 + (seed % 90),
-                    priceVotesCount = 28 + (seed % 95),
-                    fastControlCount = 1 + (seed % 6),
+                    baseQualityRating = (baseQuality * 10.0).roundToInt() / 10.0,
+                    basePriceRating = (basePrice * 10.0).roundToInt() / 10.0,
+                    qualityVotesCount = 45 + (seed % 160),
+                    priceVotesCount = 40 + (seed % 150),
+                    fastControlCount = 2 + (seed % 8),
+                    hasFakeDiscountFlag = false,
                     storeType = storeType,
                     workingHours = hours,
                     phone = phone,
                     isOpen = true,
-                    avgResponseHours = 1.5 + (seed % 20) * 0.1
+                    avgResponseHours = (1.5 + (seed % 18) * 0.1).let { (it * 10.0).roundToInt() / 10.0 }
                 )
             )
         }
-        return result
+
+        return results
+            .sortedBy { haversineMeters(userLat, userLng, it.lat, it.lng) }
+            .take(16)
     }
 
-    private fun buildOfflineNearbyStores(
-        lat: Double,
-        lng: Double,
-        areaLabel: String
-    ): List<Store> {
-        val nearbyExisting = SampleData.initialStores.filter {
-            distanceMeters(lat, lng, it.lat, it.lng) <= 3500
+    private fun buildOfflineFallbackStores(lat: Double, lng: Double, areaLabel: String): List<Store> {
+        val branchTag = areaLabel.substringAfter("·").trim().ifBlank { "Markaz" }
+        val nearExisting = SampleData.initialStores.filter {
+            haversineMeters(lat, lng, it.lat, it.lng) <= 6500
         }
-        if (nearbyExisting.size >= 3) {
-            return nearbyExisting
+        if (nearExisting.size >= 4) {
+            return nearExisting.sortedBy { haversineMeters(lat, lng, it.lat, it.lng) }
         }
 
-        val branch = areaLabel.substringAfter("·").trim().ifBlank { "Markaz" }
-        val areaSlug = branch.lowercase().replace(Regex("[^a-z0-9]"), "_")
-        val templates = listOf(
-            Triple("Havas", "Minimarket", 0.0024 to 0.0018),
-            Triple("Baraka Market", "Supermarket", -0.0019 to 0.0029),
-            Triple("Korzinka", "Supermarket", 0.0031 to -0.0022),
-            Triple("BI1", "Minimarket", -0.0027 to -0.0016),
-            Triple("Makro", "Gipermarket", 0.0042 to 0.0009)
-        )
-
-        return templates.mapIndexed { index, (name, type, offset) ->
-            val storeId = "local_${areaSlug}_${name.lowercase().replace(" ", "_")}_$index"
-            val seed = abs(storeId.hashCode())
+        return listOf(
             Store(
-                id = storeId,
-                name = name,
-                branch = branch,
+                id = "local_havas_${(lat * 100).roundToInt()}",
+                name = "Havas",
+                branch = branchTag,
                 district = areaLabel,
-                lat = lat + offset.first,
-                lng = lng + offset.second,
-                baseQualityRating = 4.4 + (index % 4) * 0.1,
-                basePriceRating = 4.3 + ((index + 1) % 5) * 0.1,
-                qualityVotesCount = 45 + (seed % 80),
-                priceVotesCount = 52 + (seed % 85),
-                fastControlCount = 2 + (index % 5),
-                storeType = type,
+                lat = lat + 0.0024,
+                lng = lng + 0.0018,
+                baseQualityRating = 4.8,
+                basePriceRating = 4.7,
+                qualityVotesCount = 128,
+                priceVotesCount = 136,
+                fastControlCount = 8,
+                storeType = "Minimarket",
                 workingHours = "08:00 – 23:00",
-                phone = "+998 71 205-14-14",
-                isOpen = true,
+                phone = "+998 71 205-95-95",
+                avgResponseHours = 1.7
+            ),
+            Store(
+                id = "local_baraka_${(lat * 100).roundToInt()}",
+                name = "Baraka Market",
+                branch = branchTag,
+                district = areaLabel,
+                lat = lat - 0.0021,
+                lng = lng + 0.0026,
+                baseQualityRating = 4.6,
+                basePriceRating = 4.6,
+                qualityVotesCount = 92,
+                priceVotesCount = 104,
+                fastControlCount = 6,
+                storeType = "Supermarket",
+                workingHours = "08:00 – 23:00",
+                phone = "+998 78 140-14-14",
                 avgResponseHours = 2.0
+            ),
+            Store(
+                id = "local_korzinka_${(lat * 100).roundToInt()}",
+                name = "Korzinka",
+                branch = branchTag,
+                district = areaLabel,
+                lat = lat + 0.0016,
+                lng = lng - 0.0031,
+                baseQualityRating = 4.7,
+                basePriceRating = 4.3,
+                qualityVotesCount = 186,
+                priceVotesCount = 174,
+                fastControlCount = 5,
+                storeType = "Supermarket",
+                workingHours = "08:00 – 00:00",
+                phone = "+998 78 140-14-20",
+                avgResponseHours = 2.3
+            ),
+            Store(
+                id = "local_bi1_${(lat * 100).roundToInt()}",
+                name = "BI1",
+                branch = branchTag,
+                district = areaLabel,
+                lat = lat - 0.0032,
+                lng = lng - 0.0019,
+                baseQualityRating = 4.6,
+                basePriceRating = 4.7,
+                qualityVotesCount = 84,
+                priceVotesCount = 91,
+                fastControlCount = 4,
+                storeType = "Minimarket",
+                workingHours = "08:00 – 23:00",
+                phone = "+998 71 268-11-20",
+                avgResponseHours = 1.9
             )
-        }
+        )
     }
 
-    private fun distanceMeters(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Int {
+    private fun haversineMeters(lat1: Double, lng1: Double, lat2: Double, lng2: Double): Int {
         val r = 6371000.0
         val dLat = Math.toRadians(lat2 - lat1)
-        val dLon = Math.toRadians(lon2 - lon1)
+        val dLng = Math.toRadians(lng2 - lng1)
         val a = sin(dLat / 2) * sin(dLat / 2) +
             cos(Math.toRadians(lat1)) * cos(Math.toRadians(lat2)) *
-            sin(dLon / 2) * sin(dLon / 2)
+            sin(dLng / 2) * sin(dLng / 2)
         val c = 2 * atan2(sqrt(a), sqrt(1 - a))
         return (r * c).roundToInt()
     }

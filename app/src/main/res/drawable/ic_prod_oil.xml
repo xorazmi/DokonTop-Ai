@@ -3,16 +3,31 @@
     android:height="48dp"
     android:viewportWidth="48"
     android:viewportHeight="48">
+    <!-- Bottle cap -->
     <path
         android:fillColor="#D97706"
-        android:pathData="M20,6h8v4h-8z" />
+        android:pathData="M19,5h10c1.1,0 2,0.9 2,2v3H17V7C17,5.9 17.9,5 19,5z" />
+    <!-- Neck -->
     <path
-        android:fillColor="#FBBF24"
-        android:pathData="M20,10h8l4,6v22c0,2.2 -1.8,4 -4,4H20c-2.2,0 -4,-1.8 -4,-4V16L20,10z" />
-    <path
-        android:fillColor="#FDE68A"
-        android:pathData="M18,22h12v11H18z" />
+        android:fillColor="#FEF3C7"
+        android:pathData="M18,10h12l2,6H16L18,10z" />
+    <!-- Main oil bottle body -->
     <path
         android:fillColor="#F59E0B"
-        android:pathData="M24,24c2.2,2.5 3,4.2 3,5.5c0,1.66 -1.34,3 -3,3s-3,-1.34 -3,-3C21,28.2 21.8,26.5 24,24z" />
+        android:pathData="M15,16h18c2.2,0 4,1.8 4,4v19c0,2.8 -2.2,5 -5,5H16c-2.8,0 -5,-2.2 -5,-5V20C11,17.8 12.8,16 15,16z" />
+    <!-- Glass shine -->
+    <path
+        android:fillColor="#FDE68A"
+        android:pathData="M14.5,20h3v19h-3z" />
+    <!-- Center label -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M15,24h18c1.1,0 2,0.9 2,2v8c0,1.1 -0.9,2 -2,2H15c-1.1,0 -2,-0.9 -2,-2v-8C13,24.9 13.9,24 15,24z" />
+    <!-- Sunflower emblem on label -->
+    <path
+        android:fillColor="#F59E0B"
+        android:pathData="M24,26.2c2.1,0 3.8,1.7 3.8,3.8s-1.7,3.8 -3.8,3.8s-3.8,-1.7 -3.8,-3.8S21.9,26.2 24,26.2z" />
+    <path
+        android:fillColor="#92400E"
+        android:pathData="M24,28.1c1.05,0 1.9,0.85 1.9,1.9s-0.85,1.9 -1.9,1.9s-1.9,-0.85 -1.9,-1.9S22.95,28.1 24,28.1z" />
 </vector>

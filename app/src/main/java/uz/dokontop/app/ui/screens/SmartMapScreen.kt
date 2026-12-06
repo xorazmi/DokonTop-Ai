@@ -609,45 +609,60 @@ fun SmartMapScreen(
 
                         Spacer(modifier = Modifier.height(8.dp))
 
-                        Row(
+                        LazyRow(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            metric.nominations.firstOrNull()?.let { nom ->
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier
-                                        .clip(CircleShape)
-                                        .background(DokonColors.QualityGreenSoft)
-                                        .padding(horizontal = 8.dp, vertical = 4.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.EmojiEvents,
-                                        contentDescription = null,
-                                        tint = DokonColors.QualityGreenDark,
-                                        modifier = Modifier.size(13.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text(
-                                        text = nom.shortTitleUz,
-                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                        color = DokonColors.QualityGreenDark,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                            if (metric.hasHonestReceiptBadge) {
+                                item {
+                                    StatusPill(
+                                        text = "Halol Chek ✓",
+                                        backgroundColor = DokonColors.QualityGreenSoft,
+                                        contentColor = DokonColors.QualityGreenDark
                                     )
                                 }
                             }
-                            StatusPill(
-                                text = "Sifat: ${formatRating(metric.effectiveQualityRating)} ★",
-                                backgroundColor = DokonColors.SubtleSurface,
-                                contentColor = DokonColors.TextPrimary
-                            )
-                            StatusPill(
-                                text = "Narx: ${formatRating(metric.effectivePriceRating)} ★",
-                                backgroundColor = DokonColors.SubtleSurface,
-                                contentColor = DokonColors.TextPrimary
-                            )
+                            metric.nominations.firstOrNull()?.let { nom ->
+                                item {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(DokonColors.QualityGreenSoft)
+                                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.EmojiEvents,
+                                            contentDescription = null,
+                                            tint = DokonColors.QualityGreenDark,
+                                            modifier = Modifier.size(13.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(
+                                            text = nom.shortTitleUz,
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = DokonColors.QualityGreenDark,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                            item {
+                                StatusPill(
+                                    text = "Sifat: ${formatRating(metric.effectiveQualityRating)} ★",
+                                    backgroundColor = DokonColors.SubtleSurface,
+                                    contentColor = DokonColors.TextPrimary
+                                )
+                            }
+                            item {
+                                StatusPill(
+                                    text = "Narx: ${formatRating(metric.effectivePriceRating)} ★",
+                                    backgroundColor = DokonColors.SubtleSurface,
+                                    contentColor = DokonColors.TextPrimary
+                                )
+                            }
                         }
 
                         Spacer(modifier = Modifier.height(8.dp))

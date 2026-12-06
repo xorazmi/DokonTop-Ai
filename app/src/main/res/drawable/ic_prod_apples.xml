@@ -3,16 +3,20 @@
     android:height="48dp"
     android:viewportWidth="48"
     android:viewportHeight="48">
-    <path
-        android:fillColor="#16A34A"
-        android:pathData="M24,9c3.5,0 6,2.2 6,5c-3.2,0.5 -5.5,-1.2 -6,-5z" />
+    <!-- Stem -->
     <path
         android:fillColor="#78350F"
-        android:pathData="M23,9h2v6h-2z" />
+        android:pathData="M23,7h2.6v7H23z" />
+    <!-- Fresh green leaf -->
+    <path
+        android:fillColor="#10B981"
+        android:pathData="M25.5,11c3.5,-3.5 8.5,-3.2 10.5,-1c-1.8,3.6 -6.2,5.2 -10.5,3.5V11z" />
+    <!-- Crisp red apple body -->
     <path
         android:fillColor="#E11D48"
-        android:pathData="M24,14c-6.5,-1.2 -12,4.2 -12,11.5C12,33 16.8,39 21.5,39c1.2,0 2,-0.5 2.5,-0.5s1.3,0.5 2.5,0.5C31.2,39 36,33 36,25.5C36,18.2 30.5,12.8 24,14z" />
+        android:pathData="M24,15c-2.5,-2.5 -7.5,-2.8 -11,0.5c-4.5,4.2 -4.5,13 0,20c3,4.6 6.8,6.5 9.5,5.5c1,-0.4 2,-0.4 3,0c2.7,1 6.5,-0.9 9.5,-5.5c4.5,-7 4.5,-15.8 0,-20C31.5,12.2 26.5,12.5 24,15z" />
+    <!-- Specular shine -->
     <path
         android:fillColor="#FDA4AF"
-        android:pathData="M17.5,20.5a2.5,4 0 1,0 4,0a2.5,4 0 1,0 -4,0z" />
+        android:pathData="M15.2,19.5c1.2,-1.6 3,-2.4 4.2,-1.6c0.8,0.6 0.4,2.4 -0.8,4c-1.2,1.6 -2.8,2.4 -3.8,1.8C13.8,23.1 14,21.1 15.2,19.5z" />
 </vector>

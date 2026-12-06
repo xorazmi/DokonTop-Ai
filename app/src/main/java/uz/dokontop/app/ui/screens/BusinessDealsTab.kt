@@ -1,5 +1,6 @@
 package uz.dokontop.app.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -26,10 +27,13 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ConfirmationNumber
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.LocalOffer
 import androidx.compose.material.icons.rounded.NotificationsActive
@@ -67,6 +71,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import uz.dokontop.app.data.DealReservation
 import uz.dokontop.app.data.ExpiryDeal
+import uz.dokontop.app.data.ExpiringBatchReminder
 import uz.dokontop.app.data.Product
 import uz.dokontop.app.data.StorePromotion
 import uz.dokontop.app.data.StoreRoiStats
@@ -88,6 +93,7 @@ internal fun BusinessDealsAndPromotionsTab(
     expiryDeals: List<ExpiryDeal>,
     incomingReservations: List<DealReservation>,
     promotions: List<StorePromotion>,
+    expiringBatches: List<ExpiringBatchReminder>,
     onCreateExpiryDeal: (
         storeId: String,
         productId: String,
@@ -111,6 +117,8 @@ internal fun BusinessDealsAndPromotionsTab(
     onDeletePromotion: (promoId: String) -> Unit
 ) {
     var showCreatorSheet by remember { mutableStateOf(false) }
+    var showBatchesExpanded by remember { mutableStateOf(true) }
+    var prefillBatch by remember { mutableStateOf<ExpiringBatchReminder?>(null) }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -192,7 +200,10 @@ internal fun BusinessDealsAndPromotionsTab(
         // Primary Dual-Mode CTA: "+ Yangi e'lon yaratish"
         item {
             Button(
-                onClick = { showCreatorSheet = true },
+                onClick = {
+                    prefillBatch = null
+                    showCreatorSheet = true
+                },
                 shape = CircleShape,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = DokonColors.BrandRose,
@@ -209,6 +220,128 @@ internal fun BusinessDealsAndPromotionsTab(
                     text = "Yangi e'lon yaratish",
                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold)
                 )
+            }
+        }
+
+        // Collapsible Partiya eslatmasi (Muddat kalendari)
+        if (expiringBatches.isNotEmpty()) {
+            item {
+                CrispCard(
+                    cornerRadius = 18.dp,
+                    borderColor = DokonColors.WarningAmberBorder,
+                    containerColor = DokonColors.WarningAmberSoft.copy(alpha = 0.55f),
+                    modifier = Modifier.testTag("b2b_expiring_batches_card")
+                ) {
+                    Column(modifier = Modifier.padding(14.dp)) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { showBatchesExpanded = !showBatchesExpanded }
+                                .testTag("b2b_expiring_batches_toggle"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(DokonColors.CardSurface),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.CalendarMonth,
+                                        contentDescription = null,
+                                        tint = DokonColors.WarningAmberDark,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Column {
+                                    Text(
+                                        text = "Muddati yaqin partiyalar (${expiringBatches.size} ta)",
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                        color = DokonColors.TextPrimary
+                                    )
+                                    Text(
+                                        text = "Partiya eslatmasi · 1 bosishda chegirmaga chiqaring",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = DokonColors.WarningAmberDark
+                                    )
+                                }
+                            }
+                            Icon(
+                                imageVector = if (showBatchesExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                contentDescription = if (showBatchesExpanded) "Yig'ish" else "Ochish",
+                                tint = DokonColors.WarningAmberDark
+                            )
+                        }
+
+                        AnimatedVisibility(visible = showBatchesExpanded) {
+                            Column(
+                                modifier = Modifier.padding(top = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                expiringBatches.forEach { batch ->
+                                    Surface(
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = DokonColors.CardSurface,
+                                        border = BorderStroke(1.dp, DokonColors.CardBorder),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = batch.productName,
+                                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                                    color = DokonColors.TextPrimary,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    text = "${batch.daysLeft} kun qoldi (${batch.qty} dona)",
+                                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                                    color = DokonColors.WarningAmberDark
+                                                )
+                                            }
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                            Button(
+                                                onClick = {
+                                                    prefillBatch = batch
+                                                    showCreatorSheet = true
+                                                },
+                                                shape = CircleShape,
+                                                colors = ButtonDefaults.buttonColors(
+                                                    containerColor = DokonColors.BrandRose,
+                                                    contentColor = Color.White
+                                                ),
+                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                                modifier = Modifier
+                                                    .height(36.dp)
+                                                    .testTag("batch_launch_deal_${batch.productId}")
+                                            ) {
+                                                Text(
+                                                    text = "Chegirmaga chiqarish",
+                                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                                    maxLines = 1
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
 
@@ -573,8 +706,12 @@ internal fun BusinessDealsAndPromotionsTab(
 
     // Dual-Mode Creator Sheet: "Yaroqli chegirma" (default) | "Halol aksiya"
     if (showCreatorSheet && products.isNotEmpty()) {
-        var creatorMode by remember { mutableIntStateOf(0) } // 0 = Yaroqli chegirma, 1 = Halol aksiya
-        var selectedProduct by remember { mutableStateOf(products.first()) }
+        val batchSeed = prefillBatch
+        var creatorMode by remember(batchSeed?.id) { mutableIntStateOf(0) } // 0 = Yaroqli chegirma, 1 = Halol aksiya
+        var selectedProduct by remember(batchSeed?.id) {
+            val matched = batchSeed?.let { b -> products.firstOrNull { it.id == b.productId } }
+            mutableStateOf(matched ?: products.first())
+        }
 
         // Expiry Deal State
         val storeOriginalPrice = selectedProduct.priceByStore[storeId] ?: selectedProduct.avgPriceUzs
@@ -582,8 +719,8 @@ internal fun BusinessDealsAndPromotionsTab(
             val suggested = (((storeOriginalPrice * 0.62).roundToInt() + 50) / 100) * 100
             mutableStateOf(suggested.toString())
         }
-        var daysLeft by remember { mutableIntStateOf(3) }
-        var qtyInput by remember { mutableStateOf("8") }
+        var daysLeft by remember(batchSeed?.id) { mutableIntStateOf((batchSeed?.daysLeft ?: 3).coerceIn(2, 5)) }
+        var qtyInput by remember(batchSeed?.id) { mutableStateOf((batchSeed?.qty ?: 8).coerceIn(1, 50).toString()) }
         var notifyRadius by remember { mutableStateOf(true) }
 
         // Regular Honest Promo State
@@ -597,7 +734,10 @@ internal fun BusinessDealsAndPromotionsTab(
         var subtitleInput by remember { mutableStateOf("") }
 
         ModalBottomSheet(
-            onDismissRequest = { showCreatorSheet = false },
+            onDismissRequest = {
+                prefillBatch = null
+                showCreatorSheet = false
+            },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
             containerColor = DokonColors.CardSurface
         ) {
