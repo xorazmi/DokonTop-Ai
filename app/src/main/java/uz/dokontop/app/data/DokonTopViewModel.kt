@@ -1531,6 +1531,8 @@ class DokonTopViewModel(application: Application) : AndroidViewModel(application
         lng: Double,
         address: String,
         landmark: String,
+        photoBytes: ByteArray,
+        onProgressStage: (String) -> Unit = {},
         onResult: (Boolean, String) -> Unit
     ) {
         val state = _uiState.value
@@ -1539,8 +1541,20 @@ class DokonTopViewModel(application: Application) : AndroidViewModel(application
             onResult(false, "Do'kon sizdan ${distMeters.toInt()} m uzoqda. 100 m radius ichida turib qo'shing.")
             return
         }
+        if (photoBytes.isEmpty()) {
+            onResult(false, "Iltimos, do'kon kirish qismini kameradan rasmga oling.")
+            return
+        }
         val areaLabel = inferUzbekistanAreaLabel(lat, lng)
         viewModelScope.launch {
+            onProgressStage("Rasm yuklanmoqda...")
+            val uploadRes = SupabaseStoreService.uploadStorePhoto(photoBytes)
+            val uploadedPhotoUrl = uploadRes.getOrElse { err ->
+                onResult(false, err.message ?: "Rasmni yuklashda xatolik yuz berdi")
+                return@launch
+            }
+
+            onProgressStage("Do'kon saqlanmoqda...")
             val res = SupabaseStoreService.createStore(
                 name = name,
                 storeTypeCode = storeTypeCode,
@@ -1548,7 +1562,8 @@ class DokonTopViewModel(application: Application) : AndroidViewModel(application
                 lng = lng,
                 address = address,
                 landmark = landmark,
-                areaLabel = areaLabel
+                areaLabel = areaLabel,
+                photoUrl = uploadedPhotoUrl
             )
             if (res.isSuccess) {
                 onResult(true, "Do'kon tekshiruvga yuborildi! Tasdiqlangach xaritada ko'rinadi.")

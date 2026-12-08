@@ -1,18 +1,21 @@
 package uz.dokontop.app.ui.screens
 
 import android.Manifest
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material.icons.rounded.Add
-import android.widget.Toast
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.BitmapDrawable
+import android.media.ExifInterface
+import android.net.Uri
+import android.provider.Settings
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -21,6 +24,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -41,19 +45,25 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.Map
 import androidx.compose.material.icons.rounded.MyLocation
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Storefront
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.Button
@@ -62,20 +72,27 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -83,7 +100,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import com.google.android.gms.location.LocationServices
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
+import java.io.File
+import kotlin.math.max
 import org.osmdroid.config.Configuration
 import org.osmdroid.tileprovider.tilesource.TileSourceFactory
 import org.osmdroid.util.GeoPoint
@@ -116,7 +140,17 @@ fun SmartMapScreen(
     onSelectRadius: (Int) -> Unit = {},
     onToggleStoreType: (String) -> Unit = {},
     onClearStoreTypes: () -> Unit = {},
-    onSubmitNewStore: (String, String, Double, Double, String, String, (Boolean, String) -> Unit) -> Unit = { _, _, _, _, _, _, _ -> },
+    onSubmitNewStore: (
+        name: String,
+        storeTypeCode: String,
+        lat: Double,
+        lng: Double,
+        address: String,
+        landmark: String,
+        photoBytes: ByteArray,
+        onProgressStage: (String) -> Unit,
+        onResult: (Boolean, String) -> Unit
+    ) -> Unit = { _, _, _, _, _, _, _, _, _ -> },
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -720,12 +754,96 @@ fun SmartMapScreen(
         }
 
         if (showAddStoreDialog) {
+            val scope = rememberCoroutineScope()
             var newName by remember { mutableStateOf("") }
             var newType by remember { mutableStateOf("market") }
             var newAddress by remember { mutableStateOf("") }
             var newLandmark by remember { mutableStateOf("") }
             var isSubmitting by remember { mutableStateOf(false) }
+            var submissionStage by remember { mutableStateOf<String?>(null) }
             var errorMsg by remember { mutableStateOf<String?>(null) }
+
+            var capturedPhotoBytes by remember { mutableStateOf<ByteArray?>(null) }
+            var capturedPreviewBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
+            var pendingPhotoFile by remember { mutableStateOf<File?>(null) }
+            var isProcessingPhoto by remember { mutableStateOf(false) }
+            var cameraPermissionDenied by remember { mutableStateOf(false) }
+
+            DisposableEffect(Unit) {
+                onDispose {
+                    pendingPhotoFile?.delete()
+                }
+            }
+
+            val takePictureLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.TakePicture()
+            ) { success ->
+                val photoFile = pendingPhotoFile
+                if (success && photoFile != null && photoFile.exists()) {
+                    isProcessingPhoto = true
+                    errorMsg = null
+                    scope.launch {
+                        val processed = withContext(Dispatchers.IO) {
+                            processCapturedStorePhoto(photoFile).also {
+                                photoFile.delete()
+                            }
+                        }
+                        pendingPhotoFile = null
+                        isProcessingPhoto = false
+                        if (processed != null) {
+                            capturedPhotoBytes = processed.first
+                            capturedPreviewBitmap = processed.second.asImageBitmap()
+                        } else {
+                            errorMsg = "Rasmni qayta ishlashda xatolik. Qayta urinib ko'ring."
+                        }
+                    }
+                } else {
+                    photoFile?.delete()
+                    pendingPhotoFile = null
+                }
+            }
+
+            val launchCameraCapture = {
+                try {
+                    val photoDir = File(context.cacheDir, "store_photos").apply { mkdirs() }
+                    pendingPhotoFile?.delete()
+                    val tempFile = File.createTempFile("store_capture_", ".jpg", photoDir)
+                    pendingPhotoFile = tempFile
+                    val uri = FileProvider.getUriForFile(
+                        context,
+                        "${context.packageName}.fileprovider",
+                        tempFile
+                    )
+                    cameraPermissionDenied = false
+                    errorMsg = null
+                    takePictureLauncher.launch(uri)
+                } catch (e: Exception) {
+                    errorMsg = "Kamerani ochishda xatolik: ${e.message ?: "noma'lum xato"}"
+                }
+            }
+
+            val cameraPermLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.RequestPermission()
+            ) { granted ->
+                if (granted) {
+                    cameraPermissionDenied = false
+                    launchCameraCapture()
+                } else {
+                    cameraPermissionDenied = true
+                }
+            }
+
+            val requestCameraAndCapture = {
+                val hasCameraPerm = ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.CAMERA
+                ) == PackageManager.PERMISSION_GRANTED
+                if (hasCameraPerm) {
+                    launchCameraCapture()
+                } else {
+                    cameraPermLauncher.launch(Manifest.permission.CAMERA)
+                }
+            }
 
             val distArr = FloatArray(1)
             android.location.Location.distanceBetween(
@@ -744,7 +862,10 @@ fun SmartMapScreen(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
-                        modifier = Modifier.padding(16.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState())
+                            .padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Text(
@@ -767,7 +888,10 @@ fun SmartMapScreen(
                             onValueChange = { newName = it },
                             label = { Text("Do'kon nomi *") },
                             singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
+                            enabled = !isSubmitting,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("add_store_name_input")
                         )
 
                         val types = listOf(
@@ -780,7 +904,7 @@ fun SmartMapScreen(
                             items(types) { (code, title) ->
                                 val selected = newType == code
                                 Surface(
-                                    onClick = { newType = code },
+                                    onClick = { if (!isSubmitting) newType = code },
                                     shape = CircleShape,
                                     color = if (selected) DokonColors.JetBlack else DokonColors.CanvasBackground,
                                     border = BorderStroke(1.dp, DokonColors.CardBorder),
@@ -805,6 +929,7 @@ fun SmartMapScreen(
                             onValueChange = { newAddress = it },
                             label = { Text("Manzil (ko'cha, uy)") },
                             singleLine = true,
+                            enabled = !isSubmitting,
                             modifier = Modifier.fillMaxWidth()
                         )
                         OutlinedTextField(
@@ -812,8 +937,240 @@ fun SmartMapScreen(
                             onValueChange = { newLandmark = it },
                             label = { Text("Mo'ljal (masalan: maktab yonida)") },
                             singleLine = true,
+                            enabled = !isSubmitting,
                             modifier = Modifier.fillMaxWidth()
                         )
+
+                        // Mandatory Live Storefront Photo Section (Camera-only, no gallery)
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = DokonColors.CanvasBackground,
+                            border = BorderStroke(
+                                1.dp,
+                                if (capturedPhotoBytes != null) DokonColors.QualityGreenBorder else DokonColors.CardBorder
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                val preview = capturedPreviewBitmap
+                                val photoBytes = capturedPhotoBytes
+                                when {
+                                    isProcessingPhoto -> {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                            modifier = Modifier.padding(vertical = 8.dp)
+                                        ) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(18.dp),
+                                                strokeWidth = 2.dp,
+                                                color = DokonColors.BrandRose
+                                            )
+                                            Text(
+                                                text = "Rasm siqilmoqda va tayyorlanmoqda...",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = DokonColors.TextSecondary
+                                            )
+                                        }
+                                    }
+
+                                    preview != null && photoBytes != null -> {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                        ) {
+                                            Image(
+                                                bitmap = preview,
+                                                contentDescription = "Do'kon old ko'rinishi rasmi",
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier
+                                                    .size(72.dp)
+                                                    .clip(RoundedCornerShape(12.dp))
+                                            )
+                                            Column(
+                                                modifier = Modifier.weight(1f),
+                                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.CheckCircle,
+                                                        contentDescription = null,
+                                                        tint = DokonColors.QualityGreenDark,
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                    Spacer(modifier = Modifier.width(5.dp))
+                                                    Text(
+                                                        text = "Jonli rasm olindi",
+                                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                                        color = DokonColors.QualityGreenDark
+                                                    )
+                                                }
+                                                val sizeKb = (photoBytes.size / 1024).coerceAtLeast(1)
+                                                Text(
+                                                    text = "Kirish qismi · $sizeKb KB (JPEG)",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = DokonColors.TextSecondary
+                                                )
+                                                OutlinedButton(
+                                                    onClick = { requestCameraAndCapture() },
+                                                    enabled = !isSubmitting,
+                                                    shape = RoundedCornerShape(10.dp),
+                                                    border = BorderStroke(1.dp, DokonColors.CardBorder),
+                                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                                    modifier = Modifier
+                                                        .height(36.dp)
+                                                        .testTag("add_store_retake_photo_button")
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Refresh,
+                                                        contentDescription = null,
+                                                        tint = DokonColors.TextPrimary,
+                                                        modifier = Modifier.size(15.dp)
+                                                    )
+                                                    Spacer(modifier = Modifier.width(5.dp))
+                                                    Text(
+                                                        text = "Qayta rasmga olish",
+                                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                        color = DokonColors.TextPrimary,
+                                                        maxLines = 1
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    else -> {
+                                        OutlinedButton(
+                                            onClick = { requestCameraAndCapture() },
+                                            enabled = !isSubmitting,
+                                            shape = RoundedCornerShape(12.dp),
+                                            border = BorderStroke(1.dp, DokonColors.JetBlack.copy(alpha = 0.25f)),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(48.dp)
+                                                .testTag("add_store_take_photo_button")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.CameraAlt,
+                                                contentDescription = null,
+                                                tint = DokonColors.BrandRose,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                            Text(
+                                                text = "Do'kon rasmini olish *",
+                                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                                color = DokonColors.TextPrimary
+                                            )
+                                        }
+                                        Text(
+                                            text = "Do'kon kirish qismini kameradan jonli rasmga oling (galereyadan tanlab bo'lmaydi).",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = DokonColors.TextSecondary
+                                        )
+                                    }
+                                }
+
+                                if (cameraPermissionDenied) {
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = DokonColors.SoftRoseTint,
+                                        border = BorderStroke(1.dp, DokonColors.SoftRoseBorder),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(10.dp),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Text(
+                                                text = "Kamera ruxsati berilmadi. Do'konni tasdiqlash uchun jonli rasm olish shart.",
+                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                                color = DokonColors.DangerRedDark
+                                            )
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                OutlinedButton(
+                                                    onClick = { cameraPermLauncher.launch(Manifest.permission.CAMERA) },
+                                                    shape = RoundedCornerShape(10.dp),
+                                                    border = BorderStroke(1.dp, DokonColors.BrandRose),
+                                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .height(38.dp)
+                                                        .testTag("add_store_camera_retry_button")
+                                                ) {
+                                                    Text(
+                                                        text = "Ruxsat so'rash",
+                                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                        color = DokonColors.BrandRose,
+                                                        maxLines = 1
+                                                    )
+                                                }
+                                                OutlinedButton(
+                                                    onClick = {
+                                                        val settingsIntent = Intent(
+                                                            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                                            Uri.fromParts("package", context.packageName, null)
+                                                        )
+                                                        context.startActivity(settingsIntent)
+                                                    },
+                                                    shape = RoundedCornerShape(10.dp),
+                                                    border = BorderStroke(1.dp, DokonColors.CardBorder),
+                                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .height(38.dp)
+                                                        .testTag("add_store_camera_settings_button")
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Settings,
+                                                        contentDescription = null,
+                                                        tint = DokonColors.TextPrimary,
+                                                        modifier = Modifier.size(14.dp)
+                                                    )
+                                                    Spacer(modifier = Modifier.width(4.dp))
+                                                    Text(
+                                                        text = "Sozlamalar",
+                                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                        color = DokonColors.TextPrimary,
+                                                        maxLines = 1
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if (isSubmitting && !submissionStage.isNullOrBlank()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(DokonColors.SoftRoseTint)
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = DokonColors.BrandRose
+                                )
+                                Text(
+                                    text = submissionStage.orEmpty(),
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = DokonColors.BrandRose
+                                )
+                            }
+                        }
 
                         if (errorMsg != null) {
                             Text(
@@ -836,7 +1193,9 @@ fun SmartMapScreen(
                             Spacer(modifier = Modifier.width(8.dp))
                             Button(
                                 onClick = {
+                                    val bytesToUpload = capturedPhotoBytes ?: return@Button
                                     isSubmitting = true
+                                    submissionStage = "Rasm yuklanmoqda..."
                                     errorMsg = null
                                     onSubmitNewStore(
                                         newName,
@@ -844,9 +1203,12 @@ fun SmartMapScreen(
                                         addStoreTargetLat,
                                         addStoreTargetLng,
                                         newAddress,
-                                        newLandmark
+                                        newLandmark,
+                                        bytesToUpload,
+                                        { stage -> submissionStage = stage }
                                     ) { ok, msg ->
                                         isSubmitting = false
+                                        submissionStage = null
                                         if (ok) {
                                             Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
                                             showAddStoreDialog = false
@@ -855,10 +1217,11 @@ fun SmartMapScreen(
                                         }
                                     }
                                 },
-                                enabled = !isSubmitting && within100m && newName.isNotBlank(),
-                                colors = ButtonDefaults.buttonColors(containerColor = DokonColors.BrandRose)
+                                enabled = !isSubmitting && !isProcessingPhoto && within100m && newName.isNotBlank() && capturedPhotoBytes != null,
+                                colors = ButtonDefaults.buttonColors(containerColor = DokonColors.BrandRose),
+                                modifier = Modifier.testTag("add_store_submit_button")
                             ) {
-                                Text(if (isSubmitting) "Yuborilmoqda..." else "Yuborish")
+                                Text(if (isSubmitting) (submissionStage ?: "Yuborilmoqda...") else "Yuborish")
                             }
                         }
                     }
@@ -1495,4 +1858,68 @@ private fun createUserDotDrawable(context: Context): BitmapDrawable {
         Paint(Paint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.parseColor("#E11D48") }
     )
     return BitmapDrawable(context.resources, bitmap)
+}
+
+private fun processCapturedStorePhoto(file: File): Pair<ByteArray, Bitmap>? {
+    return try {
+        val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.absolutePath, boundsOpts)
+        val rawW = boundsOpts.outWidth
+        val rawH = boundsOpts.outHeight
+        if (rawW <= 0 || rawH <= 0) return null
+
+        val maxDim = 1024
+        var sampleSize = 1
+        while (max(rawW / sampleSize, rawH / sampleSize) > maxDim * 2) {
+            sampleSize *= 2
+        }
+
+        val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+        val decoded = BitmapFactory.decodeFile(file.absolutePath, decodeOpts) ?: return null
+
+        val rotationDegrees = try {
+            val exif = ExifInterface(file.absolutePath)
+            when (exif.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)) {
+                ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+                ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+                ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+                else -> 0f
+            }
+        } catch (_: Exception) {
+            0f
+        }
+
+        val oriented = if (rotationDegrees != 0f) {
+            val matrix = Matrix().apply { postRotate(rotationDegrees) }
+            Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, matrix, true).also {
+                if (it !== decoded) decoded.recycle()
+            }
+        } else {
+            decoded
+        }
+
+        val longest = max(oriented.width, oriented.height)
+        val scaled = if (longest > maxDim) {
+            val ratio = maxDim.toFloat() / longest.toFloat()
+            val targetW = (oriented.width * ratio).toInt().coerceAtLeast(1)
+            val targetH = (oriented.height * ratio).toInt().coerceAtLeast(1)
+            Bitmap.createScaledBitmap(oriented, targetW, targetH, true).also {
+                if (it !== oriented) oriented.recycle()
+            }
+        } else {
+            oriented
+        }
+
+        val baos = ByteArrayOutputStream()
+        scaled.compress(Bitmap.CompressFormat.JPEG, 75, baos)
+        val jpegBytes = baos.toByteArray()
+        if (jpegBytes.isEmpty()) {
+            scaled.recycle()
+            null
+        } else {
+            jpegBytes to scaled
+        }
+    } catch (_: Exception) {
+        null
+    }
 }

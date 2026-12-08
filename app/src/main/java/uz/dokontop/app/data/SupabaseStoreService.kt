@@ -10,6 +10,7 @@ import java.io.InputStreamReader
 import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.UUID
 
 data class SupabaseStoreFetchResult(
     val stores: List<Store>,
@@ -194,6 +195,55 @@ object SupabaseStoreService {
                 isSuccess = false,
                 errorMessage = e.message ?: "Tarmoq xatosi"
             )
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
+    suspend fun uploadStorePhoto(jpegBytes: ByteArray): Result<String> = withContext(Dispatchers.IO) {
+        val baseUrl = BuildConfig.SUPABASE_URL.trim().trimEnd('/')
+        val apiKey = BuildConfig.SUPABASE_KEY.trim()
+
+        if (baseUrl.isBlank() || apiKey.isBlank() || baseUrl.contains("your_supabase")) {
+            return@withContext Result.failure(IllegalStateException("Supabase kalitlari sozlanmagan"))
+        }
+        if (jpegBytes.isEmpty()) {
+            return@withContext Result.failure(IllegalArgumentException("Rasm ma'lumoti bo'sh"))
+        }
+
+        val fileName = "store_${UUID.randomUUID()}.jpg"
+        var conn: HttpURLConnection? = null
+        try {
+            val url = URL("$baseUrl/storage/v1/object/store-photos/$fileName")
+            conn = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 12000
+                readTimeout = 20000
+                doOutput = true
+                setFixedLengthStreamingMode(jpegBytes.size)
+                setRequestProperty("apikey", apiKey)
+                setRequestProperty("Authorization", "Bearer $apiKey")
+                setRequestProperty("Content-Type", "image/jpeg")
+            }
+
+            conn.outputStream.use { out ->
+                out.write(jpegBytes)
+                out.flush()
+            }
+
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val body = stream?.let { s ->
+                BufferedReader(InputStreamReader(s, Charsets.UTF_8)).use { it.readText() }
+            }.orEmpty()
+
+            if (code in 200..299) {
+                Result.success("$baseUrl/storage/v1/object/public/store-photos/$fileName")
+            } else {
+                Result.failure(IllegalStateException("Rasm yuklash xatosi (HTTP $code): $body"))
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
         } finally {
             conn?.disconnect()
         }

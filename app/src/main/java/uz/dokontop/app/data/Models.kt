@@ -333,10 +333,33 @@ data class Store(
     val workingHours: String = "08:00 – 23:00",
     val phone: String = "+998 71 200-14-14",
     val isOpen: Boolean = true,
-    val avgResponseHours: Double = 2.4
+    val avgResponseHours: Double = 2.4,
+    val storeTypeCode: String = "",
+    val address: String = "",
+    val landmark: String = "",
+    val photoUrl: String? = null,
+    val communicationRating: Double = 0.0,
+    val isDoorPinVerified: Boolean = false,
+    val isOwnerVerified: Boolean = false,
+    val hasVerifiedReceiptBadge: Boolean = false,
+    val qrCodeId: String? = null,
+    val isFromSupabase: Boolean = false
 ) {
     val fullTitle: String
         get() = "$name · $branch"
+
+    val normalizedTypeCode: String
+        get() {
+            val raw = storeTypeCode.trim().lowercase()
+            if (raw.isNotBlank()) return raw
+            val label = storeType.lowercase()
+            return when {
+                "giper" in label -> "gipermarket"
+                "super" in label -> "supermarket"
+                "mini" in label -> "minimarket"
+                else -> "market"
+            }
+        }
 }
 
 data class QualityAlert(
@@ -530,6 +553,8 @@ data class DokonTopUiState(
     val lastRatedStoreEpochSec: Map<String, Long> = emptyMap(),
     val monthlyExpense: MonthlyExpenseSummary = MonthlyExpenseSummary(),
     val activeMapFilter: MapFilter = MapFilter.BARCHASI,
+    val mapRadiusMeters: Int = 1000,
+    val selectedStoreTypes: Set<String> = emptySet(),
     val selectedMapStoreId: String? = "havas_yunusobod",
     val snackbarMessage: String? = null
 )

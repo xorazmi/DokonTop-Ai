@@ -270,8 +270,18 @@ fun DokonTopApp(
                         onRefreshNearbyStores = { lat, lng ->
                             viewModel.refreshNearbyStores(lat, lng, silent = false)
                         },
-                        onSubmitNewStore = { name, typeCode, lat, lng, address, landmark, onResult ->
-                            viewModel.submitNewStore(name, typeCode, lat, lng, address, landmark, onResult)
+                        onSubmitNewStore = { name, typeCode, lat, lng, address, landmark, photoBytes, onProgressStage, onResult ->
+                            viewModel.submitNewStore(
+                                name = name,
+                                storeTypeCode = typeCode,
+                                lat = lat,
+                                lng = lng,
+                                address = address,
+                                landmark = landmark,
+                                photoBytes = photoBytes,
+                                onProgressStage = onProgressStage,
+                                onResult = onResult
+                            )
                         }
                     )
                 }
