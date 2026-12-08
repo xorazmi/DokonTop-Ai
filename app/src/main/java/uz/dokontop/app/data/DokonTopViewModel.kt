@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import uz.dokontop.app.ui.components.ProductVisualType
 import uz.dokontop.app.ui.theme.formatSom
@@ -314,19 +315,52 @@ class DokonTopViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun refreshNearbyStores(lat: Double = _uiState.value.userLat, lng: Double = _uiState.value.userLng, silent: Boolean = false) {
-        if (_uiState.value.isFetchingNearbyStores) return
+    private var nearbyStoresJob: Job? = null
+
+    fun refreshNearbyStores(
+        lat: Double = _uiState.value.userLat,
+        lng: Double = _uiState.value.userLng,
+        silent: Boolean = false,
+        radiusMeters: Int = _uiState.value.mapRadiusMeters,
+        searchQuery: String? = null
+    ) {
+        nearbyStoresJob?.cancel()
         lastFetchedLat = lat
         lastFetchedLng = lng
         val areaLabel = inferUzbekistanAreaLabel(lat, lng)
+        val filterTypes = _uiState.value.selectedStoreTypes.takeIf { it.isNotEmpty() }?.toList()
+        val sortBy = when (_uiState.value.activeMapFilter) {
+            MapFilter.ENG_SIFATLI -> "quality"
+            MapFilter.ENG_ARZON -> "price"
+            else -> "distance"
+        }
 
-        viewModelScope.launch {
+        nearbyStoresJob = viewModelScope.launch {
             _uiState.update { it.copy(isFetchingNearbyStores = true) }
-            val result = OverpassStoreService.fetchNearbyStores(lat, lng, areaLabel, radiusMeters = 2500)
-            val fetchedStores = result.stores
+
+            val supabaseResult = SupabaseStoreService.searchNearbyStores(
+                lat = lat,
+                lng = lng,
+                areaLabel = areaLabel,
+                radiusMeters = radiusMeters,
+                searchQuery = searchQuery,
+                filterTypes = filterTypes,
+                sortBy = sortBy
+            )
+            val supabaseStores = if (supabaseResult.isSuccess) supabaseResult.stores else emptyList()
+
+            val overpassResult = if (supabaseStores.size < 6) {
+                OverpassStoreService.fetchNearbyStores(lat, lng, areaLabel, radiusMeters = radiusMeters)
+            } else {
+                OverpassFetchResult(emptyList(), isFromLiveOsm = false)
+            }
+
+            val mergedRemote = supabaseStores + overpassResult.stores.filter { osm ->
+                supabaseStores.none { sb -> haversineMeters(sb.lat, sb.lng, osm.lat, osm.lng) < 20 }
+            }
+            val fetchedStores = mergedRemote
 
             _uiState.update { state ->
-                // Preserve stores that already have user alerts/business cabinet activity so nothing breaks
                 val activeAlertStoreIds = state.alerts.map { it.storeId }.toSet() +
                     state.expiryDeals.map { it.storeId }.toSet() +
                     state.activeBusinessStoreId
@@ -336,7 +370,6 @@ class DokonTopViewModel(application: Application) : AndroidViewModel(application
                 val hydratedProducts = hydrateProductsForStores(state.products, fetchedStores)
                 val closestId = fetchedStores.firstOrNull()?.id ?: state.selectedMapStoreId
 
-                // Ensure at least 1 nearby fetched store has a live Yaroqli chegirma if user moved to a new city/area
                 val updatedDeals = if (fetchedStores.isNotEmpty() && state.expiryDeals.none { it.storeId in fetchedIds }) {
                     val nearestStore = fetchedStores.first()
                     val milk = hydratedProducts.firstOrNull { it.id == "musaffo_milk" }
@@ -370,7 +403,8 @@ class DokonTopViewModel(application: Application) : AndroidViewModel(application
 
                 val notice = when {
                     silent -> null
-                    result.isFromLiveOsm -> "Yaqin atrofda ${fetchedStores.size} ta haqiqiy do'kon topildi ($areaLabel)"
+                    supabaseStores.isNotEmpty() -> "Bazadan ${supabaseStores.size} ta, jami ${fetchedStores.size} ta do'kon topildi ($areaLabel)"
+                    overpassResult.isFromLiveOsm -> "Yaqin atrofda ${fetchedStores.size} ta do'kon topildi ($areaLabel)"
                     else -> "Oflayn rejim: joylashuvingiz yaqinida ${fetchedStores.size} ta do'kon ko'rsatildi"
                 }
 
@@ -464,6 +498,28 @@ class DokonTopViewModel(application: Application) : AndroidViewModel(application
 
     fun setMapFilter(filter: MapFilter) {
         _uiState.update { it.copy(activeMapFilter = filter) }
+    }
+
+    fun setMapRadius(radiusMeters: Int) {
+        _uiState.update { it.copy(mapRadiusMeters = radiusMeters) }
+        refreshNearbyStores(radiusMeters = radiusMeters, silent = true)
+    }
+
+    fun toggleStoreTypeFilter(typeCode: String) {
+        _uiState.update { state ->
+            val updated = if (typeCode in state.selectedStoreTypes) {
+                state.selectedStoreTypes - typeCode
+            } else {
+                state.selectedStoreTypes + typeCode
+            }
+            state.copy(selectedStoreTypes = updated)
+        }
+        refreshNearbyStores(silent = true)
+    }
+
+    fun clearStoreTypeFilters() {
+        _uiState.update { it.copy(selectedStoreTypes = emptySet()) }
+        refreshNearbyStores(silent = true)
     }
 
     fun selectMapStore(storeId: String?) {
@@ -1467,4 +1523,39 @@ class DokonTopViewModel(application: Application) : AndroidViewModel(application
         val c = 2 * atan2(sqrt(a), sqrt(1 - a))
         return (r * c).roundToInt().coerceAtLeast(18)
     }
+
+    fun submitNewStore(
+        name: String,
+        storeTypeCode: String,
+        lat: Double,
+        lng: Double,
+        address: String,
+        landmark: String,
+        onResult: (Boolean, String) -> Unit
+    ) {
+        val state = _uiState.value
+        val distMeters = haversineMeters(state.userLat, state.userLng, lat, lng)
+        if (distMeters > 100.0) {
+            onResult(false, "Do'kon sizdan ${distMeters.toInt()} m uzoqda. 100 m radius ichida turib qo'shing.")
+            return
+        }
+        val areaLabel = inferUzbekistanAreaLabel(lat, lng)
+        viewModelScope.launch {
+            val res = SupabaseStoreService.createStore(
+                name = name,
+                storeTypeCode = storeTypeCode,
+                lat = lat,
+                lng = lng,
+                address = address,
+                landmark = landmark,
+                areaLabel = areaLabel
+            )
+            if (res.isSuccess) {
+                onResult(true, "Do'kon tekshiruvga yuborildi! Tasdiqlangach xaritada ko'rinadi.")
+            } else {
+                onResult(false, res.errorMessage ?: "Saqlashda xatolik yuz berdi")
+            }
+        }
+    }
+
 }

@@ -257,6 +257,9 @@ fun DokonTopApp(
                         uiState = uiState,
                         storeMetrics = storeMetrics,
                         onSelectFilter = { viewModel.setMapFilter(it) },
+                        onSelectRadius = { viewModel.setMapRadius(it) },
+                        onToggleStoreType = { viewModel.toggleStoreTypeFilter(it) },
+                        onClearStoreTypes = { viewModel.clearStoreTypeFilters() },
                         onSelectStore = { viewModel.selectMapStore(it) },
                         onOpenStoreProfile = { storeId ->
                             overlayStack.add(ShopperOverlay.StoreProfile(storeId))
@@ -266,6 +269,9 @@ fun DokonTopApp(
                         },
                         onRefreshNearbyStores = { lat, lng ->
                             viewModel.refreshNearbyStores(lat, lng, silent = false)
+                        },
+                        onSubmitNewStore = { name, typeCode, lat, lng, address, landmark, onResult ->
+                            viewModel.submitNewStore(name, typeCode, lat, lng, address, landmark, onResult)
                         }
                     )
                 }
