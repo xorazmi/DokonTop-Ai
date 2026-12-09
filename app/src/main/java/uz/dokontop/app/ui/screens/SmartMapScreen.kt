@@ -66,8 +66,8 @@ import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.ShoppingCart
 import androidx.compose.material.icons.rounded.Storefront
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -164,11 +164,16 @@ fun SmartMapScreen(
     val context = LocalContext.current
     var searchQuery by remember { mutableStateOf("") }
     var isListMode by remember { mutableStateOf(false) }
+    var showFiltersSheet by remember { mutableStateOf(false) }
     var activeClusterStores by remember { mutableStateOf<List<StoreComputedMetrics>>(emptyList()) }
     var mapViewRef by remember { mutableStateOf<MapView?>(null) }
     var showAddStoreDialog by remember { mutableStateOf(false) }
     var addStoreTargetLat by remember { mutableStateOf(uiState.userLat) }
     var addStoreTargetLng by remember { mutableStateOf(uiState.userLng) }
+    val hasActiveMapFilters = uiState.selectedStoreTypes.isNotEmpty() ||
+        uiState.activeMapLens != MapLens.QUALITY ||
+        uiState.mapRadiusMeters != 1000 ||
+        uiState.activeMapFilter != MapFilter.BARCHASI
 
     remember(context) {
         Configuration.getInstance().userAgentValue = context.packageName
@@ -493,8 +498,9 @@ fun SmartMapScreen(
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(DokonColors.CanvasBackground),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 178.dp, bottom = 128.dp),
+                    .background(DokonColors.CanvasBackground)
+                    .statusBarsPadding(),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 78.dp, bottom = 128.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 if (filteredStores.isEmpty()) {
@@ -544,79 +550,105 @@ fun SmartMapScreen(
             }
         }
 
-        // Clean Top Control Bar: Compact Search + Single Row of 3 Dropdown Filters + Compact Action Row
-        Column(
+        // Single Floating Search Pill with integrated Filters (Sliders) icon button
+        Surface(
+            shape = CircleShape,
+            color = DokonColors.CardSurface,
+            shadowElevation = 6.dp,
+            border = BorderStroke(1.dp, DokonColors.CardBorder.copy(alpha = 0.75f)),
             modifier = Modifier
                 .fillMaxWidth()
                 .statusBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+                .padding(horizontal = 16.dp, vertical = 10.dp)
+                .height(52.dp)
+                .align(Alignment.TopCenter)
         ) {
-            // Compact Search Field
-            Surface(
-                shape = CircleShape,
-                color = DokonColors.CardSurface,
-                shadowElevation = 2.dp,
-                border = BorderStroke(1.dp, DokonColors.CardBorder),
+            Row(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .height(46.dp)
+                    .fillMaxSize()
+                    .padding(start = 16.dp, end = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Search,
-                        contentDescription = "Do'kon qidirish",
-                        tint = DokonColors.TextSecondary,
-                        modifier = Modifier.size(19.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Box(modifier = Modifier.weight(1f)) {
-                        if (searchQuery.isEmpty()) {
-                            Text(
-                                text = "Do'kon qidirish",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = DokonColors.TextTertiary
-                            )
-                        }
-                        BasicTextField(
-                            value = searchQuery,
-                            onValueChange = { searchQuery = it },
-                            singleLine = true,
-                            textStyle = MaterialTheme.typography.bodyMedium.copy(color = DokonColors.TextPrimary),
-                            cursorBrush = SolidColor(DokonColors.BrandRose),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("map_search_input")
+                Icon(
+                    imageVector = Icons.Rounded.Search,
+                    contentDescription = "Do'kon qidirish",
+                    tint = DokonColors.TextSecondary,
+                    modifier = Modifier.size(20.dp)
+                )
+                Spacer(modifier = Modifier.width(10.dp))
+                Box(modifier = Modifier.weight(1f)) {
+                    if (searchQuery.isEmpty()) {
+                        Text(
+                            text = "Do'kon qidirish",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = DokonColors.TextTertiary
                         )
                     }
-                    if (searchQuery.isNotEmpty()) {
-                        IconButton(onClick = { searchQuery = "" }, modifier = Modifier.size(32.dp)) {
-                            Icon(
-                                imageVector = Icons.Rounded.Close,
-                                contentDescription = "Tozalash",
-                                tint = DokonColors.TextSecondary,
-                                modifier = Modifier.size(17.dp)
-                            )
-                        }
-                    } else {
-                        OfflineCacheStrip(
-                            lastUpdatedTime = uiState.lastCacheTime,
-                            modifier = Modifier.padding(start = 4.dp)
+                    BasicTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(color = DokonColors.TextPrimary),
+                        cursorBrush = SolidColor(DokonColors.BrandRose),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("map_search_input")
+                    )
+                }
+                if (searchQuery.isNotEmpty()) {
+                    IconButton(
+                        onClick = { searchQuery = "" },
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Tozalash",
+                            tint = DokonColors.TextSecondary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .size(1.dp, 22.dp)
+                        .background(DokonColors.CardBorder)
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Box(contentAlignment = Alignment.Center) {
+                    IconButton(
+                        onClick = { showFiltersSheet = true },
+                        modifier = Modifier
+                            .size(40.dp)
+                            .testTag("map_filters_sheet_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Tune,
+                            contentDescription = "Filtrlar va ko'rinish",
+                            tint = if (hasActiveMapFilters) DokonColors.BrandRose else DokonColors.TextPrimary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    if (hasActiveMapFilters) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(top = 7.dp, end = 7.dp)
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(DokonColors.BrandRose)
                         )
                     }
                 }
             }
+        }
 
-            // Single Row of 3 Compact Dropdown Filter Buttons: Radius | Do'kon turi | Ko'rinish
-            SmartMapTopFilterBar(
+        if (showFiltersSheet) {
+            SmartMapFiltersBottomSheet(
                 radiusMeters = uiState.mapRadiusMeters,
                 selectedStoreTypes = uiState.selectedStoreTypes,
                 activeLens = uiState.activeMapLens,
+                activeMapFilter = uiState.activeMapFilter,
+                isFetchingNearby = uiState.isFetchingNearbyStores,
                 onSelectRadius = { meters ->
                     activeClusterStores = emptyList()
                     onSelectRadius(meters)
@@ -629,183 +661,23 @@ fun SmartMapScreen(
                     activeClusterStores = emptyList()
                     onClearStoreTypes()
                 },
-                onSelectLens = { lens ->
-                    onSelectLens(lens)
-                }
+                onSelectLens = { lens -> onSelectLens(lens) },
+                onSelectMapFilter = { filter -> onSelectFilter(filter) },
+                onRefreshNearby = {
+                    val center = mapViewRef?.mapCenter
+                    val queryLat = center?.latitude ?: uiState.userLat
+                    val queryLng = center?.longitude ?: uiState.userLng
+                    onRefreshNearbyStores(queryLat, queryLng)
+                },
+                onResetAll = {
+                    activeClusterStores = emptyList()
+                    onSelectRadius(1000)
+                    onClearStoreTypes()
+                    onSelectLens(MapLens.QUALITY)
+                    onSelectFilter(MapFilter.BARCHASI)
+                },
+                onDismiss = { showFiltersSheet = false }
             )
-
-            // Compact Utility Row: Yaqin do'konlar + Do'kon qo'shish + Preserved Chegirma/Savat quick toggles
-            LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                item {
-                    Surface(
-                        onClick = {
-                            val center = mapViewRef?.mapCenter
-                            val queryLat = center?.latitude ?: uiState.userLat
-                            val queryLng = center?.longitude ?: uiState.userLng
-                            onRefreshNearbyStores(queryLat, queryLng)
-                        },
-                        shape = CircleShape,
-                        color = DokonColors.CardSurface,
-                        shadowElevation = 2.dp,
-                        border = BorderStroke(1.dp, DokonColors.BrandRose.copy(alpha = 0.35f)),
-                        modifier = Modifier
-                            .height(34.dp)
-                            .testTag("map_nearby_stores_button")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            if (uiState.isFetchingNearbyStores) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(14.dp),
-                                    color = DokonColors.BrandRose,
-                                    strokeWidth = 2.dp
-                                )
-                            } else {
-                                Icon(
-                                    imageVector = Icons.Rounded.Storefront,
-                                    contentDescription = null,
-                                    tint = DokonColors.BrandRose,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(5.dp))
-                            Text(
-                                text = if (uiState.isFetchingNearbyStores) "Qidirilmoqda..." else "Yaqin do'konlar",
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                color = DokonColors.BrandRose,
-                                maxLines = 1
-                            )
-                        }
-                    }
-                }
-
-                item {
-                    Surface(
-                        onClick = {
-                            val center = mapViewRef?.mapCenter
-                            val initLat = center?.latitude ?: uiState.userLat
-                            val initLng = center?.longitude ?: uiState.userLng
-                            val initDist = FloatArray(1)
-                            android.location.Location.distanceBetween(
-                                uiState.userLat, uiState.userLng,
-                                initLat, initLng,
-                                initDist
-                            )
-                            if (initDist[0] <= 100f) {
-                                addStoreTargetLat = initLat
-                                addStoreTargetLng = initLng
-                            } else {
-                                addStoreTargetLat = uiState.userLat
-                                addStoreTargetLng = uiState.userLng
-                            }
-                            showAddStoreDialog = true
-                        },
-                        shape = CircleShape,
-                        color = DokonColors.JetBlack,
-                        shadowElevation = 2.dp,
-                        modifier = Modifier
-                            .height(34.dp)
-                            .testTag("map_add_store_button")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Add,
-                                contentDescription = "Do'kon qo'shish",
-                                tint = Color.White,
-                                modifier = Modifier.size(15.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = "Do'kon",
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                color = Color.White,
-                                maxLines = 1
-                            )
-                        }
-                    }
-                }
-
-                item {
-                    val dealActive = uiState.activeMapFilter == MapFilter.YAROQLI_CHEGIRMA
-                    Surface(
-                        onClick = {
-                            onSelectFilter(if (dealActive) MapFilter.BARCHASI else MapFilter.YAROQLI_CHEGIRMA)
-                        },
-                        shape = CircleShape,
-                        color = if (dealActive) DokonColors.BrandRose else DokonColors.CardSurface,
-                        shadowElevation = 2.dp,
-                        border = BorderStroke(
-                            1.dp,
-                            if (dealActive) DokonColors.BrandRose else DokonColors.BrandRose.copy(alpha = 0.35f)
-                        ),
-                        modifier = Modifier
-                            .height(34.dp)
-                            .testTag("map_filter_yaroqli_chegirma")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 11.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.LocalFireDepartment,
-                                contentDescription = null,
-                                tint = if (dealActive) Color.White else DokonColors.BrandRose,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = "Yaroqli chegirma",
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                color = if (dealActive) Color.White else DokonColors.BrandRose,
-                                maxLines = 1
-                            )
-                        }
-                    }
-                }
-
-                item {
-                    val cartActive = uiState.activeMapFilter == MapFilter.MENING_SAVATIM
-                    Surface(
-                        onClick = {
-                            onSelectFilter(if (cartActive) MapFilter.BARCHASI else MapFilter.MENING_SAVATIM)
-                        },
-                        shape = CircleShape,
-                        color = if (cartActive) DokonColors.JetBlack else DokonColors.CardSurface,
-                        shadowElevation = 2.dp,
-                        border = BorderStroke(1.dp, if (cartActive) DokonColors.JetBlack else DokonColors.CardBorder),
-                        modifier = Modifier
-                            .height(34.dp)
-                            .testTag("map_filter_mening_savatim")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 11.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.ShoppingCart,
-                                contentDescription = null,
-                                tint = if (cartActive) Color.White else DokonColors.TextSecondary,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = "Mening savatim",
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                color = if (cartActive) Color.White else DokonColors.TextPrimary,
-                                maxLines = 1
-                            )
-                        }
-                    }
-                }
-            }
         }
 
         if (showAddStoreDialog) {
@@ -1346,12 +1218,12 @@ fun SmartMapScreen(
             }
         }
 
-        // Right Floating Action Controls: Recenter GPS + Xarita/Ro'yxat Toggle
+        // Right Floating Circular Controls: GPS Recenter + List/Map Toggle + Add Store (+)
         Column(
             modifier = Modifier
                 .align(Alignment.CenterEnd)
-                .padding(end = 16.dp, bottom = 140.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .padding(end = 16.dp, bottom = 148.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             if (!isListMode) {
                 Surface(
@@ -1363,10 +1235,10 @@ fun SmartMapScreen(
                             )
                         )
                     },
-                    shape = RoundedCornerShape(14.dp),
+                    shape = CircleShape,
                     color = DokonColors.CardSurface,
-                    shadowElevation = 3.dp,
-                    border = BorderStroke(1.dp, DokonColors.CardBorder),
+                    shadowElevation = 5.dp,
+                    border = BorderStroke(1.dp, DokonColors.CardBorder.copy(alpha = 0.7f)),
                     modifier = Modifier
                         .size(48.dp)
                         .testTag("map_recenter_fab")
@@ -1376,7 +1248,7 @@ fun SmartMapScreen(
                             imageVector = Icons.Rounded.MyLocation,
                             contentDescription = "Mening joylashuvim",
                             tint = DokonColors.JetBlack,
-                            modifier = Modifier.size(22.dp)
+                            modifier = Modifier.size(21.dp)
                         )
                     }
                 }
@@ -1384,10 +1256,13 @@ fun SmartMapScreen(
 
             Surface(
                 onClick = { isListMode = !isListMode },
-                shape = RoundedCornerShape(14.dp),
+                shape = CircleShape,
                 color = if (isListMode) DokonColors.JetBlack else DokonColors.CardSurface,
-                shadowElevation = 3.dp,
-                border = BorderStroke(1.dp, if (isListMode) DokonColors.JetBlack else DokonColors.CardBorder),
+                shadowElevation = 5.dp,
+                border = BorderStroke(
+                    1.dp,
+                    if (isListMode) DokonColors.JetBlack else DokonColors.CardBorder.copy(alpha = 0.7f)
+                ),
                 modifier = Modifier
                     .size(48.dp)
                     .testTag("map_list_toggle_fab")
@@ -1397,7 +1272,45 @@ fun SmartMapScreen(
                         imageVector = if (isListMode) Icons.Rounded.Map else Icons.AutoMirrored.Rounded.FormatListBulleted,
                         contentDescription = if (isListMode) "Xarita ko'rinishi" else "Ro'yxat ko'rinishi",
                         tint = if (isListMode) Color.White else DokonColors.JetBlack,
-                        modifier = Modifier.size(22.dp)
+                        modifier = Modifier.size(21.dp)
+                    )
+                }
+            }
+
+            Surface(
+                onClick = {
+                    val center = mapViewRef?.mapCenter
+                    val initLat = center?.latitude ?: uiState.userLat
+                    val initLng = center?.longitude ?: uiState.userLng
+                    val initDist = FloatArray(1)
+                    android.location.Location.distanceBetween(
+                        uiState.userLat, uiState.userLng,
+                        initLat, initLng,
+                        initDist
+                    )
+                    if (initDist[0] <= 100f) {
+                        addStoreTargetLat = initLat
+                        addStoreTargetLng = initLng
+                    } else {
+                        addStoreTargetLat = uiState.userLat
+                        addStoreTargetLng = uiState.userLng
+                    }
+                    showAddStoreDialog = true
+                },
+                shape = CircleShape,
+                color = DokonColors.CardSurface,
+                shadowElevation = 5.dp,
+                border = BorderStroke(1.dp, DokonColors.CardBorder.copy(alpha = 0.7f)),
+                modifier = Modifier
+                    .size(48.dp)
+                    .testTag("map_add_store_button")
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Rounded.Add,
+                        contentDescription = "Yangi do'kon qo'shish",
+                        tint = DokonColors.BrandRose,
+                        modifier = Modifier.size(23.dp)
                     )
                 }
             }
@@ -1443,6 +1356,7 @@ fun SmartMapScreen(
                     metric = metric,
                     storeAlerts = uiState.alerts.filter { it.storeId == metric.store.id },
                     activeDeals = activeDealsByStore[metric.store.id].orEmpty(),
+                    activeLens = uiState.activeMapLens,
                     cheapestBasketPrice = cheapestBasketPrice,
                     activeMapFilter = uiState.activeMapFilter,
                     onOpenStoreProfile = { onOpenStoreProfile(metric.store.id) },
