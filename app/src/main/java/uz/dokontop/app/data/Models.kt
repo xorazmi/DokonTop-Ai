@@ -99,6 +99,12 @@ enum class MapFilter(val titleUz: String) {
     MENING_SAVATIM("Mening savatim")
 }
 
+enum class MapLens(val titleUz: String, val subtitleUz: String) {
+    QUALITY("Sifat", "Yashil 4.5+ · Sariq 3.5–4.4 · Qizil shikoyat"),
+    PRICE("Narx", "Arzon · O'rtacha · Qimmat"),
+    COMMUNICATION("Muloqot", "Tez javob · Faol hamkor · Ulanmagan")
+}
+
 enum class ScannerMode(val titleUz: String) {
     EXPIRED("Muddati o'tgan"),
     SCANNER("Skaner"),
@@ -619,6 +625,7 @@ data class DokonTopUiState(
     val lastRatedStoreEpochSec: Map<String, Long> = emptyMap(),
     val monthlyExpense: MonthlyExpenseSummary = MonthlyExpenseSummary(),
     val activeMapFilter: MapFilter = MapFilter.BARCHASI,
+    val activeMapLens: MapLens = MapLens.QUALITY,
     val mapRadiusMeters: Int = 1000,
     val selectedStoreTypes: Set<String> = emptySet(),
     val selectedMapStoreId: String? = "havas_yunusobod",

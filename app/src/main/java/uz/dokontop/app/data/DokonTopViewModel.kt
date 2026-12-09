@@ -575,6 +575,10 @@ class DokonTopViewModel(application: Application) : AndroidViewModel(application
         _uiState.update { it.copy(activeMapFilter = filter) }
     }
 
+    fun setMapLens(lens: MapLens) {
+        _uiState.update { it.copy(activeMapLens = lens) }
+    }
+
     fun setMapRadius(radiusMeters: Int) {
         _uiState.update { it.copy(mapRadiusMeters = radiusMeters) }
         refreshNearbyStores(radiusMeters = radiusMeters, silent = true)

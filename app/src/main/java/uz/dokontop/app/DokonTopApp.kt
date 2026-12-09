@@ -257,12 +257,21 @@ fun DokonTopApp(
                         uiState = uiState,
                         storeMetrics = storeMetrics,
                         onSelectFilter = { viewModel.setMapFilter(it) },
+                        onSelectLens = { viewModel.setMapLens(it) },
                         onSelectRadius = { viewModel.setMapRadius(it) },
                         onToggleStoreType = { viewModel.toggleStoreTypeFilter(it) },
                         onClearStoreTypes = { viewModel.clearStoreTypeFilters() },
                         onSelectStore = { viewModel.selectMapStore(it) },
                         onOpenStoreProfile = { storeId ->
                             overlayStack.add(ShopperOverlay.StoreProfile(storeId))
+                        },
+                        onReportStoreIssue = { storeId ->
+                            overlayStack.add(
+                                ShopperOverlay.Scanner(
+                                    initialMode = ScannerMode.EXPIRED,
+                                    preselectedStoreId = storeId
+                                )
+                            )
                         },
                         onLocationDetected = { lat, lng, isLive ->
                             viewModel.updateUserLocation(lat, lng, isLive)

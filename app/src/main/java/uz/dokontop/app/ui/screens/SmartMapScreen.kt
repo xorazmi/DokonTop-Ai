@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
+import android.graphics.DashPathEffect
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.RectF
@@ -64,6 +65,7 @@ import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.ShoppingCart
 import androidx.compose.material.icons.rounded.Storefront
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.Button
@@ -113,9 +115,11 @@ import org.osmdroid.tileprovider.tilesource.TileSourceFactory
 import org.osmdroid.util.GeoPoint
 import org.osmdroid.views.MapView
 import org.osmdroid.views.overlay.Marker
+import org.osmdroid.views.overlay.Polygon
 import uz.dokontop.app.data.AlertStatus
 import uz.dokontop.app.data.DokonTopUiState
 import uz.dokontop.app.data.MapFilter
+import uz.dokontop.app.data.MapLens
 import uz.dokontop.app.data.StoreComputedMetrics
 import uz.dokontop.app.data.StoreNomination
 import uz.dokontop.app.data.StoreTier
@@ -134,8 +138,10 @@ fun SmartMapScreen(
     uiState: DokonTopUiState,
     storeMetrics: List<StoreComputedMetrics>,
     onSelectFilter: (MapFilter) -> Unit,
+    onSelectLens: (MapLens) -> Unit = {},
     onSelectStore: (String?) -> Unit,
     onOpenStoreProfile: (String) -> Unit,
+    onReportStoreIssue: (String) -> Unit = {},
     onLocationDetected: (Double, Double, Boolean) -> Unit,
     onRefreshNearbyStores: (Double, Double) -> Unit,
     onSelectRadius: (Int) -> Unit = {},
@@ -216,6 +222,18 @@ fun SmartMapScreen(
         fetchLocation()
     }
 
+    LaunchedEffect(uiState.mapRadiusMeters, mapViewRef) {
+        val mapView = mapViewRef ?: return@LaunchedEffect
+        val targetZoom = when (uiState.mapRadiusMeters) {
+            500 -> 16.0
+            1000 -> 15.0
+            2000 -> 14.0
+            else -> 12.8
+        }
+        mapView.controller.setZoom(targetZoom)
+        mapView.controller.animateTo(GeoPoint(uiState.userLat, uiState.userLng))
+    }
+
     val activeDealsByStore = remember(uiState.expiryDeals) {
         uiState.expiryDeals
             .filter { it.isActive && it.remainingQty > 0 }
@@ -225,6 +243,7 @@ fun SmartMapScreen(
     val filteredStores = remember(
         storeMetrics,
         uiState.activeMapFilter,
+        uiState.activeMapLens,
         uiState.mapRadiusMeters,
         uiState.selectedStoreTypes,
         searchQuery,
@@ -237,7 +256,6 @@ fun SmartMapScreen(
         val isGenericStoreQuery = normQuery in setOf("market", "dokon", "dukon", "magazin")
 
         val inRadius = storeMetrics.filter { it.distanceMeters <= uiState.mapRadiusMeters }
-            .ifEmpty { storeMetrics }
 
         val byType = if (uiState.selectedStoreTypes.isEmpty()) {
             inRadius
@@ -252,14 +270,24 @@ fun SmartMapScreen(
                 normalizeUz(it.store.name).contains(normQuery) ||
                     normalizeUz(it.store.branch).contains(normQuery) ||
                     normalizeUz(it.store.address).contains(normQuery) ||
-                    normalizeUz(it.store.landmark).contains(normQuery) ||
+                    normalizeUz(it.store.effectiveLandmarkNote).contains(normQuery) ||
                     normalizeUz(it.store.district).contains(normQuery) ||
                     normalizeUz(it.store.storeType).contains(normQuery)
             }
         }
 
         when (uiState.activeMapFilter) {
-            MapFilter.BARCHASI -> byQuery
+            MapFilter.BARCHASI -> when (uiState.activeMapLens) {
+                MapLens.QUALITY -> byQuery
+                MapLens.PRICE -> byQuery.sortedByDescending { it.effectivePriceRating }
+                MapLens.COMMUNICATION -> byQuery.sortedBy {
+                    if (it.store.isOwnerVerified || it.store.isFromSupabase || it.store.fastControlCount >= 5) {
+                        it.store.avgResponseHours
+                    } else {
+                        999.0
+                    }
+                }
+            }
             MapFilter.YAROQLI_CHEGIRMA -> {
                 val withDeals = byQuery.filter { activeDealsByStore.containsKey(it.store.id) }
                 if (withDeals.isNotEmpty()) {
@@ -280,8 +308,8 @@ fun SmartMapScreen(
     }
 
     val selectedMetric = remember(filteredStores, uiState.selectedMapStoreId) {
-        filteredStores.firstOrNull { it.store.id == uiState.selectedMapStoreId }
-            ?: filteredStores.firstOrNull()
+        val selectedId = uiState.selectedMapStoreId ?: return@remember null
+        filteredStores.firstOrNull { it.store.id == selectedId }
     }
 
     val storeClusters = remember(filteredStores) {
@@ -331,8 +359,25 @@ fun SmartMapScreen(
                 update = { mapView ->
                     mapView.overlays.clear()
 
+                    val userGeoPoint = GeoPoint(uiState.userLat, uiState.userLng)
+                    val density = context.resources.displayMetrics.density
+
+                    // Soft stroked radius circle around current center/user
+                    val radiusCircle = Polygon(mapView).apply {
+                        points = Polygon.pointsAsCircle(userGeoPoint, uiState.mapRadiusMeters.toDouble())
+                        fillPaint.color = android.graphics.Color.parseColor("#14E11D48")
+                        outlinePaint.color = android.graphics.Color.parseColor("#99E11D48")
+                        outlinePaint.strokeWidth = 2.2f * density
+                        outlinePaint.pathEffect = DashPathEffect(
+                            floatArrayOf(10f * density, 7f * density),
+                            0f
+                        )
+                        setOnClickListener { _, _, _ -> false }
+                    }
+                    mapView.overlays.add(radiusCircle)
+
                     val userMarker = Marker(mapView).apply {
-                        position = GeoPoint(uiState.userLat, uiState.userLng)
+                        position = userGeoPoint
                         setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
                         title = "Sizning joylashuvingiz"
                         icon = createUserDotDrawable(context)
@@ -346,27 +391,30 @@ fun SmartMapScreen(
                         if (cluster.size > 1) {
                             val avgLat = cluster.map { it.store.displayLat }.average()
                             val avgLng = cluster.map { it.store.displayLng }.average()
-                            val bestTier = when {
-                                cluster.any { it.tier == StoreTier.GREEN } -> StoreTier.GREEN
-                                cluster.any { it.tier == StoreTier.AMBER } -> StoreTier.AMBER
-                                else -> StoreTier.RED
+                            val clusterVisuals = cluster.map {
+                                resolveLensVisual(uiState.activeMapLens, it, cheapestBasketPrice)
                             }
-                            val isSelected = cluster.any { it.store.id == selectedMetric?.store?.id }
+                            val bestTier = when {
+                                clusterVisuals.any { !it.isNeutral && it.tier == StoreTier.GREEN } -> StoreTier.GREEN
+                                clusterVisuals.any { !it.isNeutral && it.tier == StoreTier.AMBER } -> StoreTier.AMBER
+                                clusterVisuals.any { !it.isNeutral && it.tier == StoreTier.RED } -> StoreTier.RED
+                                else -> StoreTier.AMBER
+                            }
+                            val isSelected = activeClusterStores.isNotEmpty() &&
+                                activeClusterStores.any { active -> cluster.any { it.store.id == active.store.id } }
                             val clusterMarker = Marker(mapView).apply {
                                 position = GeoPoint(avgLat, avgLng)
-                                setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
+                                setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
                                 title = "${cluster.size} ta yonma-yon do'kon"
-                                icon = createStorePillDrawable(
+                                icon = createClusterBadgeDrawable(
                                     context = context,
-                                    label = "${cluster.size} do'kon · ${cluster.first().store.name.take(10)}",
+                                    count = cluster.size,
                                     tier = bestTier,
-                                    hasNominationRing = true,
-                                    isSelected = isSelected,
-                                    isDealHighlight = false
+                                    isSelected = isSelected
                                 )
                                 setOnMarkerClickListener { _, _ ->
                                     activeClusterStores = cluster
-                                    onSelectStore(cluster.first().store.id)
+                                    onSelectStore(null)
                                     mapView.controller.animateTo(GeoPoint(avgLat, avgLng))
                                     true
                                 }
@@ -377,11 +425,13 @@ fun SmartMapScreen(
                             val isSelected = metric.store.id == selectedMetric?.store?.id
                             val storeDeals = activeDealsByStore[metric.store.id].orEmpty()
                             val bestDiscountPct = storeDeals.maxOfOrNull { it.discountPercent } ?: 0
-                            val shortName = metric.store.name.take(14)
+                            val shortName = metric.store.name.take(13)
+                            val lensVisual = resolveLensVisual(uiState.activeMapLens, metric, cheapestBasketPrice)
+
                             val label = when {
                                 isDealMode && bestDiscountPct > 0 -> "-$bestDiscountPct% · $shortName"
                                 isCartMode -> "${formatShortSom(metric.cartTotalUzs)} · $shortName"
-                                else -> "${formatRating(metric.effectiveQualityRating)} · $shortName"
+                                else -> "${lensVisual.pinBadgeText} · $shortName"
                             }
 
                             val markerTier = if (isCartMode) {
@@ -391,15 +441,16 @@ fun SmartMapScreen(
                                     else -> StoreTier.RED
                                 }
                             } else {
-                                metric.tier
+                                lensVisual.tier
                             }
 
-                            val hasNominationRing = metric.nominations.isNotEmpty() && when (uiState.activeMapFilter) {
-                                MapFilter.ENG_SIFATLI -> StoreNomination.ENG_SIFATLI in metric.nominations
-                                MapFilter.ENG_ARZON -> StoreNomination.ENG_ARZON in metric.nominations
-                                MapFilter.ENG_YAXSHI -> StoreNomination.ENG_YAXSHI in metric.nominations
-                                else -> true
-                            }
+                            val hasNominationRing = metric.nominations.isNotEmpty() &&
+                                uiState.activeMapLens == MapLens.QUALITY && when (uiState.activeMapFilter) {
+                                    MapFilter.ENG_SIFATLI -> StoreNomination.ENG_SIFATLI in metric.nominations
+                                    MapFilter.ENG_ARZON -> StoreNomination.ENG_ARZON in metric.nominations
+                                    MapFilter.ENG_YAXSHI -> StoreNomination.ENG_YAXSHI in metric.nominations
+                                    else -> true
+                                }
 
                             val marker = Marker(mapView).apply {
                                 position = GeoPoint(metric.store.displayLat, metric.store.displayLng)
@@ -411,7 +462,8 @@ fun SmartMapScreen(
                                     tier = markerTier,
                                     hasNominationRing = hasNominationRing,
                                     isSelected = isSelected,
-                                    isDealHighlight = isDealMode && bestDiscountPct > 0
+                                    isDealHighlight = isDealMode && bestDiscountPct > 0,
+                                    isNeutral = !isCartMode && !(isDealMode && bestDiscountPct > 0) && lensVisual.isNeutral
                                 )
                                 setOnMarkerClickListener { _, _ ->
                                     activeClusterStores = emptyList()
@@ -441,20 +493,57 @@ fun SmartMapScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(DokonColors.CanvasBackground),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 236.dp, bottom = 128.dp),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 178.dp, bottom = 128.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                items(filteredStores, key = { it.store.id }) { metric ->
-                    StoreListRowCard(
-                        metric = metric,
-                        isCartFilter = uiState.activeMapFilter == MapFilter.MENING_SAVATIM,
-                        onClick = { onOpenStoreProfile(metric.store.id) }
-                    )
+                if (filteredStores.isEmpty()) {
+                    item {
+                        CrispCard(cornerRadius = 18.dp) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(20.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Storefront,
+                                    contentDescription = null,
+                                    tint = DokonColors.TextSecondary,
+                                    modifier = Modifier.size(32.dp)
+                                )
+                                Text(
+                                    text = "${formatRadiusLabel(uiState.mapRadiusMeters)} radiusda do'kon topilmadi",
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = DokonColors.TextPrimary
+                                )
+                                if (uiState.mapRadiusMeters < 5000) {
+                                    Button(
+                                        onClick = { onSelectRadius(5000) },
+                                        shape = CircleShape,
+                                        colors = ButtonDefaults.buttonColors(containerColor = DokonColors.BrandRose)
+                                    ) {
+                                        Text("5 km gacha kengaytirish")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    items(filteredStores, key = { it.store.id }) { metric ->
+                        StoreListRowCard(
+                            metric = metric,
+                            activeLens = uiState.activeMapLens,
+                            cheapestBasketPrice = cheapestBasketPrice,
+                            isCartFilter = uiState.activeMapFilter == MapFilter.MENING_SAVATIM,
+                            onClick = { onOpenStoreProfile(metric.store.id) }
+                        )
+                    }
                 }
             }
         }
 
-        // Floating Top Controls: Offline strip, Search bar, Filter chips, + Dedicated "Yaqin do'konlar" Overpass Button
+        // Clean Top Control Bar: Compact Search + Single Row of 3 Dropdown Filters + Compact Action Row
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -462,19 +551,7 @@ fun SmartMapScreen(
                 .padding(horizontal = 16.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Surface(
-                shape = CircleShape,
-                color = DokonColors.CardSurface.copy(alpha = 0.94f),
-                border = BorderStroke(1.dp, DokonColors.CardBorder),
-                modifier = Modifier.align(Alignment.CenterHorizontally)
-            ) {
-                OfflineCacheStrip(
-                    lastUpdatedTime = uiState.lastCacheTime,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)
-                )
-            }
-
-            // Search Pill
+            // Compact Search Field
             Surface(
                 shape = CircleShape,
                 color = DokonColors.CardSurface,
@@ -482,21 +559,21 @@ fun SmartMapScreen(
                 border = BorderStroke(1.dp, DokonColors.CardBorder),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(48.dp)
+                    .height(46.dp)
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(horizontal = 16.dp),
+                        .padding(horizontal = 14.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Search,
                         contentDescription = "Do'kon qidirish",
                         tint = DokonColors.TextSecondary,
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(19.dp)
                     )
-                    Spacer(modifier = Modifier.width(10.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
                     Box(modifier = Modifier.weight(1f)) {
                         if (searchQuery.isEmpty()) {
                             Text(
@@ -522,228 +599,196 @@ fun SmartMapScreen(
                                 imageVector = Icons.Rounded.Close,
                                 contentDescription = "Tozalash",
                                 tint = DokonColors.TextSecondary,
-                                modifier = Modifier.size(18.dp)
+                                modifier = Modifier.size(17.dp)
                             )
                         }
+                    } else {
+                        OfflineCacheStrip(
+                            lastUpdatedTime = uiState.lastCacheTime,
+                            modifier = Modifier.padding(start = 4.dp)
+                        )
                     }
                 }
             }
 
-            // Filter Chips Row
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(MapFilter.entries) { filter ->
-                    val active = uiState.activeMapFilter == filter
-                    val isExpiryChip = filter == MapFilter.YAROQLI_CHEGIRMA
-                    Surface(
-                        onClick = { onSelectFilter(filter) },
-                        shape = CircleShape,
-                        color = when {
-                            active && isExpiryChip -> DokonColors.BrandRose
-                            active -> DokonColors.JetBlack
-                            else -> DokonColors.CardSurface
-                        },
-                        shadowElevation = 2.dp,
-                        border = BorderStroke(
-                            1.dp,
-                            when {
-                                active && isExpiryChip -> DokonColors.BrandRose
-                                active -> DokonColors.JetBlack
-                                isExpiryChip -> DokonColors.BrandRose.copy(alpha = 0.45f)
-                                else -> DokonColors.CardBorder
-                            }
-                        ),
-                        modifier = Modifier
-                            .height(38.dp)
-                            .testTag("map_filter_${filter.name.lowercase()}")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            if (isExpiryChip) {
-                                Icon(
-                                    imageVector = Icons.Rounded.LocalFireDepartment,
-                                    contentDescription = null,
-                                    tint = if (active) Color.White else DokonColors.BrandRose,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                                Spacer(modifier = Modifier.width(5.dp))
-                            }
-                            Text(
-                                text = filter.titleUz,
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                color = when {
-                                    active -> Color.White
-                                    isExpiryChip -> DokonColors.BrandRose
-                                    else -> DokonColors.TextPrimary
-                                },
-                                maxLines = 1
-                            )
-                        }
-                    }
+            // Single Row of 3 Compact Dropdown Filter Buttons: Radius | Do'kon turi | Ko'rinish
+            SmartMapTopFilterBar(
+                radiusMeters = uiState.mapRadiusMeters,
+                selectedStoreTypes = uiState.selectedStoreTypes,
+                activeLens = uiState.activeMapLens,
+                onSelectRadius = { meters ->
+                    activeClusterStores = emptyList()
+                    onSelectRadius(meters)
+                },
+                onToggleStoreType = { code ->
+                    activeClusterStores = emptyList()
+                    onToggleStoreType(code)
+                },
+                onClearStoreTypes = {
+                    activeClusterStores = emptyList()
+                    onClearStoreTypes()
+                },
+                onSelectLens = { lens ->
+                    onSelectLens(lens)
                 }
-            }
+            )
 
-            // Radius (500m - 5km) va 4 xil do'kon turi filtrlari
-            val radiusOptions = listOf(500 to "500 m", 1000 to "1 km", 2000 to "2 km", 5000 to "5 km")
-            val typeOptions = StoreType.entries.map { it.code to it.labelUz }
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                items(radiusOptions) { (meters, label) ->
-                    val active = uiState.mapRadiusMeters == meters
-                    Surface(
-                        onClick = { onSelectRadius(meters) },
-                        shape = CircleShape,
-                        color = if (active) DokonColors.BrandRose else DokonColors.CardSurface,
-                        shadowElevation = 2.dp,
-                        border = BorderStroke(
-                            1.dp,
-                            if (active) DokonColors.BrandRose else DokonColors.CardBorder
-                        ),
-                        modifier = Modifier.height(32.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier.padding(horizontal = 12.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = label,
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                color = if (active) Color.White else DokonColors.TextPrimary,
-                                maxLines = 1
-                            )
-                        }
-                    }
-                }
-                items(typeOptions) { (code, label) ->
-                    val active = code in uiState.selectedStoreTypes
-                    Surface(
-                        onClick = { onToggleStoreType(code) },
-                        shape = CircleShape,
-                        color = if (active) DokonColors.JetBlack else DokonColors.CardSurface,
-                        shadowElevation = 2.dp,
-                        border = BorderStroke(
-                            1.dp,
-                            if (active) DokonColors.JetBlack else DokonColors.CardBorder
-                        ),
-                        modifier = Modifier.height(32.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier.padding(horizontal = 12.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = label,
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                color = if (active) Color.White else DokonColors.TextSecondary,
-                                maxLines = 1
-                            )
-                        }
-                    }
-                }
-                if (uiState.selectedStoreTypes.isNotEmpty()) {
-                    item {
-                        Surface(
-                            onClick = { onClearStoreTypes() },
-                            shape = CircleShape,
-                            color = DokonColors.CardSurface,
-                            border = BorderStroke(1.dp, DokonColors.BrandRose.copy(alpha = 0.4f)),
-                            modifier = Modifier.height(32.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier.padding(horizontal = 10.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = "Tozalash",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                    color = DokonColors.BrandRose,
-                                    maxLines = 1
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            // "Yaqin do'konlar" va "+ Do'kon" tugmalari
-            Row(
+            // Compact Utility Row: Yaqin do'konlar + Do'kon qo'shish + Preserved Chegirma/Savat quick toggles
+            LazyRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Surface(
-                    onClick = {
-                        val center = mapViewRef?.mapCenter
-                        val queryLat = center?.latitude ?: uiState.userLat
-                        val queryLng = center?.longitude ?: uiState.userLng
-                        onRefreshNearbyStores(queryLat, queryLng)
-                    },
-                    shape = CircleShape,
-                    color = DokonColors.CardSurface,
-                    shadowElevation = 3.dp,
-                    border = BorderStroke(1.dp, DokonColors.BrandRose.copy(alpha = 0.35f)),
-                    modifier = Modifier
-                        .height(38.dp)
-                        .testTag("map_nearby_stores_button")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                item {
+                    Surface(
+                        onClick = {
+                            val center = mapViewRef?.mapCenter
+                            val queryLat = center?.latitude ?: uiState.userLat
+                            val queryLng = center?.longitude ?: uiState.userLng
+                            onRefreshNearbyStores(queryLat, queryLng)
+                        },
+                        shape = CircleShape,
+                        color = DokonColors.CardSurface,
+                        shadowElevation = 2.dp,
+                        border = BorderStroke(1.dp, DokonColors.BrandRose.copy(alpha = 0.35f)),
+                        modifier = Modifier
+                            .height(34.dp)
+                            .testTag("map_nearby_stores_button")
                     ) {
-                        if (uiState.isFetchingNearbyStores) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(15.dp),
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (uiState.isFetchingNearbyStores) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(14.dp),
+                                    color = DokonColors.BrandRose,
+                                    strokeWidth = 2.dp
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.Storefront,
+                                    contentDescription = null,
+                                    tint = DokonColors.BrandRose,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text(
+                                text = if (uiState.isFetchingNearbyStores) "Qidirilmoqda..." else "Yaqin do'konlar",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                 color = DokonColors.BrandRose,
-                                strokeWidth = 2.dp
-                            )
-                        } else {
-                            Icon(
-                                imageVector = Icons.Rounded.Storefront,
-                                contentDescription = null,
-                                tint = DokonColors.BrandRose,
-                                modifier = Modifier.size(16.dp)
+                                maxLines = 1
                             )
                         }
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = if (uiState.isFetchingNearbyStores) "Qidirilmoqda..." else "Yaqin do'konlar",
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                            color = DokonColors.BrandRose,
-                            maxLines = 1
-                        )
                     }
                 }
 
-                Surface(
-                    onClick = {
-                        val center = mapViewRef?.mapCenter
-                        addStoreTargetLat = center?.latitude ?: uiState.userLat
-                        addStoreTargetLng = center?.longitude ?: uiState.userLng
-                        showAddStoreDialog = true
-                    },
-                    shape = CircleShape,
-                    color = DokonColors.JetBlack,
-                    shadowElevation = 3.dp,
-                    modifier = Modifier
-                        .height(38.dp)
-                        .testTag("map_add_store_button")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                item {
+                    Surface(
+                        onClick = {
+                            val center = mapViewRef?.mapCenter
+                            addStoreTargetLat = center?.latitude ?: uiState.userLat
+                            addStoreTargetLng = center?.longitude ?: uiState.userLng
+                            showAddStoreDialog = true
+                        },
+                        shape = CircleShape,
+                        color = DokonColors.JetBlack,
+                        shadowElevation = 2.dp,
+                        modifier = Modifier
+                            .height(34.dp)
+                            .testTag("map_add_store_button")
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Add,
-                            contentDescription = "Do'kon qo'shish",
-                            tint = Color.White,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = "Do'kon",
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                            color = Color.White,
-                            maxLines = 1
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Add,
+                                contentDescription = "Do'kon qo'shish",
+                                tint = Color.White,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = "Do'kon",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = Color.White,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+
+                item {
+                    val dealActive = uiState.activeMapFilter == MapFilter.YAROQLI_CHEGIRMA
+                    Surface(
+                        onClick = {
+                            onSelectFilter(if (dealActive) MapFilter.BARCHASI else MapFilter.YAROQLI_CHEGIRMA)
+                        },
+                        shape = CircleShape,
+                        color = if (dealActive) DokonColors.BrandRose else DokonColors.CardSurface,
+                        shadowElevation = 2.dp,
+                        border = BorderStroke(
+                            1.dp,
+                            if (dealActive) DokonColors.BrandRose else DokonColors.BrandRose.copy(alpha = 0.35f)
+                        ),
+                        modifier = Modifier
+                            .height(34.dp)
+                            .testTag("map_filter_yaroqli_chegirma")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.LocalFireDepartment,
+                                contentDescription = null,
+                                tint = if (dealActive) Color.White else DokonColors.BrandRose,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = "Yaroqli chegirma",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = if (dealActive) Color.White else DokonColors.BrandRose,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+
+                item {
+                    val cartActive = uiState.activeMapFilter == MapFilter.MENING_SAVATIM
+                    Surface(
+                        onClick = {
+                            onSelectFilter(if (cartActive) MapFilter.BARCHASI else MapFilter.MENING_SAVATIM)
+                        },
+                        shape = CircleShape,
+                        color = if (cartActive) DokonColors.JetBlack else DokonColors.CardSurface,
+                        shadowElevation = 2.dp,
+                        border = BorderStroke(1.dp, if (cartActive) DokonColors.JetBlack else DokonColors.CardBorder),
+                        modifier = Modifier
+                            .height(34.dp)
+                            .testTag("map_filter_mening_savatim")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ShoppingCart,
+                                contentDescription = null,
+                                tint = if (cartActive) Color.White else DokonColors.TextSecondary,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = "Mening savatim",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = if (cartActive) Color.White else DokonColors.TextPrimary,
+                                maxLines = 1
+                            )
+                        }
                     }
                 }
             }
@@ -1220,114 +1265,6 @@ fun SmartMapScreen(
             }
         }
 
-        if (activeClusterStores.isNotEmpty()) {
-            Dialog(onDismissRequest = { activeClusterStores = emptyList() }) {
-                Surface(
-                    shape = RoundedCornerShape(20.dp),
-                    color = DokonColors.CardSurface,
-                    border = BorderStroke(1.dp, DokonColors.CardBorder),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Bir binodagi do'konlar (${activeClusterStores.size})",
-                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                    color = DokonColors.TextPrimary
-                                )
-                                Text(
-                                    text = "Yonma-yon do'konlardan keraklisini tanlang",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = DokonColors.TextSecondary
-                                )
-                            }
-                            IconButton(
-                                onClick = { activeClusterStores = emptyList() },
-                                modifier = Modifier.size(32.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Close,
-                                    contentDescription = "Yopish",
-                                    tint = DokonColors.TextSecondary
-                                )
-                            }
-                        }
-
-                        LazyColumn(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(max = 320.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            items(activeClusterStores, key = { it.store.id }) { metric ->
-                                Surface(
-                                    onClick = {
-                                        onSelectStore(metric.store.id)
-                                        activeClusterStores = emptyList()
-                                        onOpenStoreProfile(metric.store.id)
-                                    },
-                                    shape = RoundedCornerShape(14.dp),
-                                    color = DokonColors.CanvasBackground,
-                                    border = BorderStroke(1.dp, DokonColors.CardBorder),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(12.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                    ) {
-                                        Column(
-                                            modifier = Modifier.weight(1f),
-                                            verticalArrangement = Arrangement.spacedBy(3.dp)
-                                        ) {
-                                            Text(
-                                                text = metric.store.name,
-                                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                                color = DokonColors.TextPrimary,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            Text(
-                                                text = "${metric.store.storeType} · ${formatDistance(metric.distanceMeters)} · ★ ${formatRating(metric.effectiveQualityRating)}",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = DokonColors.BrandRose
-                                            )
-                                            val hint = metric.store.landmark.ifBlank {
-                                                metric.store.address.ifBlank { metric.store.branch }
-                                            }
-                                            if (hint.isNotBlank()) {
-                                                Text(
-                                                    text = hint,
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = DokonColors.TextSecondary,
-                                                    maxLines = 2,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                            }
-                                        }
-                                        Icon(
-                                            imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
-                                            contentDescription = "Ochish",
-                                            tint = DokonColors.TextSecondary,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
         // Right Floating Action Controls: Recenter GPS + Xarita/Ro'yxat Toggle
         Column(
             modifier = Modifier
@@ -1385,9 +1322,34 @@ fun SmartMapScreen(
             }
         }
 
-        // Floating Bottom Store Preview Card with guaranteed 112.dp + navigationBarsPadding() clearance above Scanner FAB
+        // Building Cluster Horizontal Bottom Strip (for stores within 15m of each other)
         AnimatedVisibility(
-            visible = !isListMode && selectedMetric != null,
+            visible = !isListMode && activeClusterStores.isNotEmpty(),
+            enter = slideInVertically { it / 2 } + fadeIn(),
+            exit = slideOutVertically { it / 2 } + fadeOut(),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(start = 16.dp, end = 16.dp, bottom = 112.dp)
+        ) {
+            BuildingClusterBottomStrip(
+                clusterStores = activeClusterStores,
+                activeLens = uiState.activeMapLens,
+                cheapestBasketPrice = cheapestBasketPrice,
+                onSelectStoreFromCluster = { metric ->
+                    activeClusterStores = emptyList()
+                    onSelectStore(metric.store.id)
+                    mapViewRef?.controller?.animateTo(
+                        GeoPoint(metric.store.displayLat, metric.store.displayLng)
+                    )
+                },
+                onDismiss = { activeClusterStores = emptyList() }
+            )
+        }
+
+        // Floating Bottom Store Card with guaranteed 112.dp + navigationBarsPadding() clearance above Scanner FAB
+        AnimatedVisibility(
+            visible = !isListMode && activeClusterStores.isEmpty() && selectedMetric != null,
             enter = slideInVertically { it / 2 } + fadeIn(),
             exit = slideOutVertically { it / 2 } + fadeOut(),
             modifier = Modifier
@@ -1396,249 +1358,56 @@ fun SmartMapScreen(
                 .padding(start = 16.dp, end = 16.dp, bottom = 112.dp)
         ) {
             selectedMetric?.let { metric ->
-                val storeAlerts = uiState.alerts.filter { it.storeId == metric.store.id }
-                val hasOverdue = storeAlerts.any { it.status == AlertStatus.PUBLIC_OVERDUE }
-                val hasResolved24h = storeAlerts.any { it.status == AlertStatus.RESOLVED_IN_24H }
+                SmartMapBottomStoreCard(
+                    metric = metric,
+                    storeAlerts = uiState.alerts.filter { it.storeId == metric.store.id },
+                    activeDeals = activeDealsByStore[metric.store.id].orEmpty(),
+                    cheapestBasketPrice = cheapestBasketPrice,
+                    activeMapFilter = uiState.activeMapFilter,
+                    onOpenStoreProfile = { onOpenStoreProfile(metric.store.id) },
+                    onReportIssue = { onReportStoreIssue(metric.store.id) },
+                    onDismiss = { onSelectStore(null) }
+                )
+            }
+        }
 
-                CrispCard(
-                    cornerRadius = 22.dp,
-                    elevation = 4.dp,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("map_store_preview_card")
+        // Empty-radius hint pill on map when no store falls inside selected radius
+        AnimatedVisibility(
+            visible = !isListMode && filteredStores.isEmpty() && activeClusterStores.isEmpty(),
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(start = 16.dp, end = 16.dp, bottom = 118.dp)
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = DokonColors.JetBlack.copy(alpha = 0.92f),
+                shadowElevation = 4.dp
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Column(modifier = Modifier.padding(15.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = metric.store.fullTitle,
-                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
-                                    color = DokonColors.TextPrimary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = metric.store.storeType,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = DokonColors.TextSecondary,
-                                    maxLines = 1
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Surface(
-                                shape = CircleShape,
-                                color = DokonColors.SubtleSurface
-                            ) {
-                                Text(
-                                    text = formatDistance(metric.distanceMeters),
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                    color = DokonColors.TextPrimary,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                                )
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.height(8.dp))
-
-                        LazyRow(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            if (metric.hasHonestReceiptBadge) {
-                                item {
-                                    StatusPill(
-                                        text = "Halol Chek ✓",
-                                        backgroundColor = DokonColors.QualityGreenSoft,
-                                        contentColor = DokonColors.QualityGreenDark
-                                    )
-                                }
-                            }
-                            metric.nominations.firstOrNull()?.let { nom ->
-                                item {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        modifier = Modifier
-                                            .clip(CircleShape)
-                                            .background(DokonColors.QualityGreenSoft)
-                                            .padding(horizontal = 8.dp, vertical = 4.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.EmojiEvents,
-                                            contentDescription = null,
-                                            tint = DokonColors.QualityGreenDark,
-                                            modifier = Modifier.size(13.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                        Text(
-                                            text = nom.shortTitleUz,
-                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                            color = DokonColors.QualityGreenDark,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                }
-                            }
-                            item {
-                                StatusPill(
-                                    text = "Sifat: ${formatRating(metric.effectiveQualityRating)} ★",
-                                    backgroundColor = DokonColors.SubtleSurface,
-                                    contentColor = DokonColors.TextPrimary
-                                )
-                            }
-                            item {
-                                StatusPill(
-                                    text = "Narx: ${formatRating(metric.effectivePriceRating)} ★",
-                                    backgroundColor = DokonColors.SubtleSurface,
-                                    contentColor = DokonColors.TextPrimary
-                                )
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.height(8.dp))
-
-                        if (hasOverdue) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(DokonColors.DangerRedSoft)
-                                    .padding(horizontal = 10.dp, vertical = 6.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Warning,
-                                    contentDescription = null,
-                                    tint = DokonColors.DangerRed,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = "${metric.overdueAlertsCount} ta hal qilinmagan muddati o'tgan tovar",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                    color = DokonColors.DangerRedDark,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        } else {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    imageVector = Icons.Rounded.CheckCircle,
-                                    contentDescription = null,
-                                    tint = DokonColors.QualityGreen,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = if (hasResolved24h) {
-                                        "Oxirgi ogohlantirish: 24 soatda hal qilindi ✓ (Isbot bor)"
-                                    } else {
-                                        "Tezkor nazorat faol · 0 ta kechikkan ogohlantirish"
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = DokonColors.TextPrimary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-
-                        val storeActiveDeals = activeDealsByStore[metric.store.id].orEmpty()
-                        if (storeActiveDeals.isNotEmpty()) {
-                            val maxPct = storeActiveDeals.maxOf { it.discountPercent }
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Surface(
-                                onClick = { onOpenStoreProfile(metric.store.id) },
-                                shape = RoundedCornerShape(10.dp),
-                                color = DokonColors.SoftRoseTint,
-                                border = BorderStroke(1.dp, DokonColors.SoftRoseBorder),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("map_preview_expiry_strip")
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        modifier = Modifier.weight(1f)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.LocalFireDepartment,
-                                            contentDescription = null,
-                                            tint = DokonColors.BrandRose,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text(
-                                            text = "${storeActiveDeals.size} ta yaroqli chegirma (-$maxPct% gacha)",
-                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
-                                            color = DokonColors.BrandRose,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                    Text(
-                                        text = "Ochish →",
-                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                        color = DokonColors.BrandRose
-                                    )
-                                }
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.height(8.dp))
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "Sizning savatingiz:",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = DokonColors.TextSecondary
-                            )
-                            Text(
-                                text = formatSom(metric.cartTotalUzs),
-                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
-                                color = DokonColors.TextPrimary
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.height(10.dp))
-
-                        Button(
-                            onClick = { onOpenStoreProfile(metric.store.id) },
+                    Text(
+                        text = "${formatRadiusLabel(uiState.mapRadiusMeters)} ichida do'kon topilmadi",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Color.White,
+                        maxLines = 1
+                    )
+                    if (uiState.mapRadiusMeters < 5000) {
+                        Surface(
+                            onClick = { onSelectRadius(5000) },
                             shape = CircleShape,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = DokonColors.BrandRose,
-                                contentColor = Color.White
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(46.dp)
-                                .testTag("open_store_profile_button")
+                            color = DokonColors.BrandRose
                         ) {
                             Text(
-                                text = "Do'kon profili",
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
+                                text = "5 km",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = Color.White,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                             )
                         }
                     }
@@ -1651,14 +1420,12 @@ fun SmartMapScreen(
 @Composable
 private fun StoreListRowCard(
     metric: StoreComputedMetrics,
+    activeLens: MapLens,
+    cheapestBasketPrice: Int,
     isCartFilter: Boolean,
     onClick: () -> Unit
 ) {
-    val tierColor = when (metric.tier) {
-        StoreTier.GREEN -> DokonColors.QualityGreen
-        StoreTier.AMBER -> DokonColors.WarningAmber
-        StoreTier.RED -> DokonColors.DangerRed
-    }
+    val lensVisual = resolveLensVisual(activeLens, metric, cheapestBasketPrice)
     CrispCard(
         cornerRadius = 18.dp,
         onClick = onClick
@@ -1666,14 +1433,15 @@ private fun StoreListRowCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(14.dp),
+                .padding(12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(
-                modifier = Modifier
-                    .size(12.dp)
-                    .clip(CircleShape)
-                    .background(tierColor)
+            StorefrontThumb(
+                photoUrl = metric.store.effectiveStorefrontPhotoUrl,
+                contentDescription = metric.store.fullTitle,
+                width = 52.dp,
+                height = 52.dp,
+                cornerRadius = 12.dp
             )
             Spacer(modifier = Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
@@ -1686,11 +1454,17 @@ private fun StoreListRowCard(
                 )
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    text = "${metric.store.storeType} · ${formatDistance(metric.distanceMeters)} · Sifat ${formatRating(metric.effectiveQualityRating)} ★",
+                    text = "${metric.store.storeType} · ${formatDistance(metric.distanceMeters)}",
                     style = MaterialTheme.typography.bodySmall,
                     color = DokonColors.TextSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                StatusPill(
+                    text = "${activeLens.titleUz}: ${lensVisual.cardLabelText}",
+                    backgroundColor = lensVisual.containerColor,
+                    contentColor = lensVisual.contentColor
                 )
             }
             Spacer(modifier = Modifier.width(8.dp))
@@ -1703,23 +1477,80 @@ private fun StoreListRowCard(
                     softWrap = false
                 )
                 if (metric.overdueAlertsCount > 0) {
+                    Spacer(modifier = Modifier.height(4.dp))
                     StatusPill(
-                        text = "${metric.overdueAlertsCount} muammo",
+                        text = "${metric.overdueAlertsCount} shikoyat",
                         backgroundColor = DokonColors.DangerRedSoft,
                         contentColor = DokonColors.DangerRedDark
                     )
-                } else {
-                    metric.nominations.firstOrNull()?.let { nom ->
-                        StatusPill(
-                            text = nom.shortTitleUz,
-                            backgroundColor = DokonColors.QualityGreenSoft,
-                            contentColor = DokonColors.QualityGreenDark
-                        )
-                    }
                 }
             }
         }
     }
+}
+
+private fun createClusterBadgeDrawable(
+    context: Context,
+    count: Int,
+    tier: StoreTier,
+    isSelected: Boolean
+): BitmapDrawable {
+    val density = context.resources.displayMetrics.density
+    val outerSize = (46f * density).toInt()
+    val bitmap = Bitmap.createBitmap(outerSize, outerSize, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bitmap)
+    val c = outerSize / 2f
+
+    val accentHex = when (tier) {
+        StoreTier.GREEN -> "#10B981"
+        StoreTier.AMBER -> "#F59E0B"
+        StoreTier.RED -> "#991B1B"
+    }
+
+    // Translucent outer halo
+    canvas.drawCircle(
+        c,
+        c,
+        c - 1f * density,
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = android.graphics.Color.parseColor(if (isSelected) "#44E11D48" else "#3318181B")
+        }
+    )
+
+    // Solid inner circle
+    canvas.drawCircle(
+        c,
+        c,
+        16.5f * density,
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = android.graphics.Color.parseColor(if (isSelected) "#E11D48" else "#18181B")
+        }
+    )
+
+    // Crisp status border ring
+    canvas.drawCircle(
+        c,
+        c,
+        16.5f * density,
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 2.4f * density
+            color = android.graphics.Color.parseColor(if (isSelected) "#FFFFFF" else accentHex)
+        }
+    )
+
+    // Count label
+    val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        textSize = 13.5f * density
+        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        color = android.graphics.Color.WHITE
+        textAlign = Paint.Align.CENTER
+    }
+    val fm = textPaint.fontMetrics
+    val textY = c - (fm.ascent + fm.descent) / 2f
+    canvas.drawText(count.toString(), c, textY, textPaint)
+
+    return BitmapDrawable(context.resources, bitmap)
 }
 
 private fun createStorePillDrawable(
@@ -1728,22 +1559,24 @@ private fun createStorePillDrawable(
     tier: StoreTier,
     hasNominationRing: Boolean,
     isSelected: Boolean,
-    isDealHighlight: Boolean = false
+    isDealHighlight: Boolean = false,
+    isNeutral: Boolean = false
 ): BitmapDrawable {
     val density = context.resources.displayMetrics.density
     val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        textSize = (if (isSelected) 13.0f else 12.0f) * density
+        textSize = (if (isSelected) 12.8f else 11.8f) * density
         typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         color = when {
             isSelected -> android.graphics.Color.WHITE
             isDealHighlight -> android.graphics.Color.parseColor("#9F1239")
+            isNeutral -> android.graphics.Color.parseColor("#475569")
             else -> android.graphics.Color.parseColor("#18181B")
         }
     }
 
     val dotRadius = 4.2f * density
-    val padH = 11f * density
-    val padV = 6.5f * density
+    val padH = 10.5f * density
+    val padV = 6.2f * density
     val dotGap = 6f * density
     val textWidth = textPaint.measureText(label)
     val pillW = (padH * 2 + dotRadius * 2 + dotGap + textWidth).toInt()
@@ -1758,12 +1591,14 @@ private fun createStorePillDrawable(
 
     val tierHex = when {
         isDealHighlight -> "#E11D48"
+        isNeutral -> "#64748B"
         tier == StoreTier.GREEN -> "#10B981"
         tier == StoreTier.AMBER -> "#F59E0B"
         else -> "#991B1B"
     }
     val softFillHex = when {
         isDealHighlight -> "#FFF1F2"
+        isNeutral -> "#F1F5F9"
         tier == StoreTier.GREEN -> "#ECFDF5"
         tier == StoreTier.AMBER -> "#FFFBEB"
         else -> "#FEF2F2"
