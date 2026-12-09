@@ -221,8 +221,11 @@ object SupabaseStoreService {
         storeTypeCode: String,
         lat: Double,
         lng: Double,
+        entranceLat: Double = lat,
+        entranceLng: Double = lng,
         address: String,
         landmark: String,
+        landmarkNote: String = landmark,
         areaLabel: String,
         submittedBy: String? = null,
         photoUrl: String? = null
@@ -252,16 +255,17 @@ object SupabaseStoreService {
                 setRequestProperty("Prefer", "return=representation")
             }
 
+            val cleanLandmarkNote = landmarkNote.trim().ifBlank { landmark.trim() }
             val payload = JSONObject().apply {
                 put("name", name.trim())
                 put("store_type", StoreType.fromCodeOrLabel(storeTypeCode).code)
                 put("lat", lat)
                 put("lng", lng)
-                put("entrance_lat", lat)
-                put("entrance_lng", lng)
+                put("entrance_lat", entranceLat)
+                put("entrance_lng", entranceLng)
                 put("address", address.trim())
-                put("landmark", landmark.trim())
-                put("landmark_note", landmark.trim())
+                put("landmark", cleanLandmarkNote)
+                put("landmark_note", cleanLandmarkNote)
                 put("status", "pending")
                 put("is_door_pin_verified", true)
                 put("location_verified", true)

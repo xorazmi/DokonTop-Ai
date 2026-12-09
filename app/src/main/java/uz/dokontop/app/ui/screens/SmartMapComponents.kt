@@ -1,5 +1,12 @@
 package uz.dokontop.app.ui.screens
 
+import android.annotation.SuppressLint
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.DashPathEffect
+import android.graphics.Paint
+import android.graphics.drawable.BitmapDrawable
+import android.view.MotionEvent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -11,6 +18,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -25,6 +33,8 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.LocalFireDepartment
+import androidx.compose.material.icons.rounded.LocationOn
+import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.Radar
 import androidx.compose.material.icons.rounded.ReportProblem
@@ -47,6 +57,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -58,12 +69,23 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
 import coil.compose.SubcomposeAsyncImage
+import org.osmdroid.config.Configuration
+import org.osmdroid.events.MapListener
+import org.osmdroid.events.ScrollEvent
+import org.osmdroid.events.ZoomEvent
+import org.osmdroid.tileprovider.tilesource.TileSourceFactory
+import org.osmdroid.util.GeoPoint
+import org.osmdroid.views.MapView
+import org.osmdroid.views.overlay.Marker
+import org.osmdroid.views.overlay.Polygon
 import uz.dokontop.app.data.AlertStatus
 import uz.dokontop.app.data.ExpiryDeal
 import uz.dokontop.app.data.MapFilter
@@ -993,4 +1015,250 @@ private fun StoreMetricLensTile(
             overflow = TextOverflow.Ellipsis
         )
     }
+}
+
+@SuppressLint("ClickableViewAccessibility")
+@Composable
+fun EntrancePinPickerMap(
+    userLat: Double,
+    userLng: Double,
+    entranceLat: Double,
+    entranceLng: Double,
+    distMeters: Int,
+    within100m: Boolean,
+    enabled: Boolean,
+    onEntranceMoved: (Double, Double) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    var pickerMapRef by remember { mutableStateOf<MapView?>(null) }
+
+    remember(context) {
+        Configuration.getInstance().userAgentValue = context.packageName
+        true
+    }
+
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = "Kirish eshigini belgilang (xaritani suring)",
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                color = DokonColors.TextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            Surface(
+                shape = CircleShape,
+                color = if (within100m) DokonColors.QualityGreenSoft else DokonColors.DangerRedSoft
+            ) {
+                Text(
+                    text = if (within100m) "$distMeters m ✓" else "$distMeters m > 100 m",
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                    color = if (within100m) DokonColors.QualityGreenDark else DokonColors.DangerRedDark,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                )
+            }
+        }
+
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = DokonColors.SubtleSurface,
+            border = BorderStroke(
+                width = 1.5.dp,
+                color = if (within100m) DokonColors.QualityGreenBorder else DokonColors.DangerRed
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(196.dp)
+                .testTag("add_store_drag_to_pin_map")
+        ) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                AndroidView(
+                    factory = { ctx ->
+                        MapView(ctx).apply {
+                            setTileSource(TileSourceFactory.MAPNIK)
+                            setMultiTouchControls(true)
+                            maxZoomLevel = 21.0
+                            minZoomLevel = 16.0
+                            controller.setZoom(19.5)
+                            controller.setCenter(GeoPoint(entranceLat, entranceLng))
+
+                            // Prevent parent scrollable dialog from stealing vertical map pan gestures
+                            setOnTouchListener { v, event ->
+                                if (!enabled) return@setOnTouchListener true
+                                when (event.actionMasked) {
+                                    MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> {
+                                        v.parent?.requestDisallowInterceptTouchEvent(true)
+                                    }
+                                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                                        v.parent?.requestDisallowInterceptTouchEvent(false)
+                                    }
+                                }
+                                false
+                            }
+
+                            addMapListener(object : MapListener {
+                                override fun onScroll(event: ScrollEvent?): Boolean {
+                                    val c = mapCenter
+                                    onEntranceMoved(c.latitude, c.longitude)
+                                    return false
+                                }
+
+                                override fun onZoom(event: ZoomEvent?): Boolean {
+                                    val c = mapCenter
+                                    onEntranceMoved(c.latitude, c.longitude)
+                                    return false
+                                }
+                            })
+
+                            pickerMapRef = this
+                        }
+                    },
+                    update = { mapView ->
+                        mapView.overlays.clear()
+                        val density = context.resources.displayMetrics.density
+                        val userGeo = GeoPoint(userLat, userLng)
+
+                        // 100m safety boundary circle around user GPS
+                        val boundaryCircle = Polygon(mapView).apply {
+                            points = Polygon.pointsAsCircle(userGeo, 100.0)
+                            fillPaint.color = android.graphics.Color.parseColor("#1410B981")
+                            outlinePaint.color = android.graphics.Color.parseColor("#AA10B981")
+                            outlinePaint.strokeWidth = 2.0f * density
+                            outlinePaint.pathEffect = DashPathEffect(
+                                floatArrayOf(8f * density, 6f * density),
+                                0f
+                            )
+                            setOnClickListener { _, _, _ -> false }
+                        }
+                        mapView.overlays.add(boundaryCircle)
+
+                        // Current GPS dot
+                        val gpsDot = Marker(mapView).apply {
+                            position = userGeo
+                            setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+                            title = "Sizning GPS nuqtangiz"
+                            icon = createPickerGpsDotDrawable(context)
+                        }
+                        mapView.overlays.add(gpsDot)
+                        mapView.invalidate()
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
+
+                DisposableEffect(Unit) {
+                    onDispose {
+                        pickerMapRef?.onDetach()
+                        pickerMapRef = null
+                    }
+                }
+
+                // Fixed Center Entrance Pin (tip points directly at exact center pixel)
+                Box(
+                    modifier = Modifier.align(Alignment.Center),
+                    contentAlignment = Alignment.Center
+                ) {
+                    // Ground target dot at exact center
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (within100m) DokonColors.JetBlack.copy(alpha = 0.45f)
+                                else DokonColors.DangerRed.copy(alpha = 0.55f)
+                            )
+                    )
+                    // Pin icon anchored so its bottom tip lands on the center dot
+                    Icon(
+                        imageVector = Icons.Rounded.LocationOn,
+                        contentDescription = "Eshik pini",
+                        tint = if (within100m) DokonColors.BrandRose else DokonColors.DangerRed,
+                        modifier = Modifier
+                            .size(38.dp)
+                            .offset(y = (-17).dp)
+                    )
+                }
+
+                // Recenter to GPS button
+                Surface(
+                    onClick = {
+                        if (enabled) {
+                            pickerMapRef?.controller?.setZoom(19.5)
+                            pickerMapRef?.controller?.animateTo(GeoPoint(userLat, userLng))
+                            onEntranceMoved(userLat, userLng)
+                        }
+                    },
+                    shape = CircleShape,
+                    color = DokonColors.CardSurface.copy(alpha = 0.95f),
+                    shadowElevation = 2.dp,
+                    border = BorderStroke(1.dp, DokonColors.CardBorder),
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(8.dp)
+                        .size(36.dp)
+                        .testTag("add_store_pin_recenter_button")
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.MyLocation,
+                            contentDescription = "GPS nuqtaga qaytarish",
+                            tint = DokonColors.JetBlack,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+
+                // Bottom live entrance hint pill
+                Surface(
+                    shape = CircleShape,
+                    color = if (within100m) DokonColors.JetBlack.copy(alpha = 0.84f) else DokonColors.DangerRed,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 8.dp)
+                ) {
+                    Text(
+                        text = if (within100m) {
+                            "Eshik pini · ${"%.5f".format(entranceLat)}, ${"%.5f".format(entranceLng)}"
+                        } else {
+                            "100 m dan uzoq! Pinni yaqinroq suring"
+                        },
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = Color.White,
+                        maxLines = 1,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun createPickerGpsDotDrawable(context: android.content.Context): BitmapDrawable {
+    val density = context.resources.displayMetrics.density
+    val size = (22f * density).toInt()
+    val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bitmap)
+    val c = size / 2f
+
+    canvas.drawCircle(
+        c, c, c,
+        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.parseColor("#3310B981") }
+    )
+    canvas.drawCircle(
+        c, c, 6.5f * density,
+        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.WHITE }
+    )
+    canvas.drawCircle(
+        c, c, 4.5f * density,
+        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.parseColor("#10B981") }
+    )
+    return BitmapDrawable(context.resources, bitmap)
 }

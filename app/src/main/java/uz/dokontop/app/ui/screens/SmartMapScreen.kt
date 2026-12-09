@@ -38,6 +38,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -687,8 +688,21 @@ fun SmartMapScreen(
                     Surface(
                         onClick = {
                             val center = mapViewRef?.mapCenter
-                            addStoreTargetLat = center?.latitude ?: uiState.userLat
-                            addStoreTargetLng = center?.longitude ?: uiState.userLng
+                            val initLat = center?.latitude ?: uiState.userLat
+                            val initLng = center?.longitude ?: uiState.userLng
+                            val initDist = FloatArray(1)
+                            android.location.Location.distanceBetween(
+                                uiState.userLat, uiState.userLng,
+                                initLat, initLng,
+                                initDist
+                            )
+                            if (initDist[0] <= 100f) {
+                                addStoreTargetLat = initLat
+                                addStoreTargetLng = initLng
+                            } else {
+                                addStoreTargetLat = uiState.userLat
+                                addStoreTargetLng = uiState.userLng
+                            }
                             showAddStoreDialog = true
                         },
                         shape = CircleShape,
@@ -895,12 +909,17 @@ fun SmartMapScreen(
             val distMeters = distArr[0].toInt()
             val within100m = distMeters <= 100
 
-            Dialog(onDismissRequest = { if (!isSubmitting) showAddStoreDialog = false }) {
+            Dialog(
+                onDismissRequest = { if (!isSubmitting) showAddStoreDialog = false },
+                properties = DialogProperties(usePlatformDefaultWidth = false)
+            ) {
                 Surface(
-                    shape = RoundedCornerShape(20.dp),
+                    shape = RoundedCornerShape(22.dp),
                     color = DokonColors.CardSurface,
                     border = BorderStroke(1.dp, DokonColors.CardBorder),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 20.dp)
                 ) {
                     Column(
                         modifier = Modifier
@@ -909,20 +928,79 @@ fun SmartMapScreen(
                             .padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Text(
-                            text = "Yangi do'kon qo'shish",
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                            color = DokonColors.TextPrimary
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "Yangi do'kon qo'shish",
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                                color = DokonColors.TextPrimary
+                            )
+                            IconButton(
+                                onClick = { if (!isSubmitting) showAddStoreDialog = false },
+                                enabled = !isSubmitting,
+                                modifier = Modifier.size(32.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Yopish",
+                                    tint = DokonColors.TextSecondary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+
+                        // Drag-to-Pin: Interactive Zoom 19.5 Entrance Picker Map
+                        EntrancePinPickerMap(
+                            userLat = uiState.userLat,
+                            userLng = uiState.userLng,
+                            entranceLat = addStoreTargetLat,
+                            entranceLng = addStoreTargetLng,
+                            distMeters = distMeters,
+                            within100m = within100m,
+                            enabled = !isSubmitting,
+                            onEntranceMoved = { newLat, newLng ->
+                                addStoreTargetLat = newLat
+                                addStoreTargetLng = newLng
+                            }
                         )
-                        Text(
-                            text = if (within100m) {
-                                "GPS tasdiqlandi ($distMeters m). Moderatsiyadan so'ng xaritada ko'rinadi."
-                            } else {
-                                "Diqqat: nuqta sizdan $distMeters m uzoqda. 100 m radius ichida turing."
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (within100m) DokonColors.TextSecondary else DokonColors.BrandRose
-                        )
+
+                        if (!within100m) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = DokonColors.DangerRedSoft,
+                                border = BorderStroke(1.dp, DokonColors.DangerRedBorder),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("add_store_distance_warning")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Warning,
+                                        contentDescription = null,
+                                        tint = DokonColors.DangerRed,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = "Eshik pini GPS nuqtangizdan $distMeters m uzoqda. 100 m radius ichiga qaytarmaguncha yuborib bo'lmaydi.",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = DokonColors.DangerRedDark
+                                    )
+                                }
+                            }
+                        } else {
+                            Text(
+                                text = "Pinni aynan do'kon kirish eshigi ustiga qo'ying ($distMeters m). Moderatsiyadan so'ng xaritada ko'rinadi.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = DokonColors.TextSecondary
+                            )
+                        }
 
                         OutlinedTextField(
                             value = newName,
@@ -944,7 +1022,7 @@ fun SmartMapScreen(
                                     shape = CircleShape,
                                     color = if (selected) DokonColors.JetBlack else DokonColors.CanvasBackground,
                                     border = BorderStroke(1.dp, DokonColors.CardBorder),
-                                    modifier = Modifier.height(32.dp)
+                                    modifier = Modifier.height(34.dp)
                                 ) {
                                     Box(
                                         modifier = Modifier.padding(horizontal = 12.dp),
@@ -952,7 +1030,7 @@ fun SmartMapScreen(
                                     ) {
                                         Text(
                                             text = title,
-                                            style = MaterialTheme.typography.labelSmall,
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                             color = if (selected) Color.White else DokonColors.TextPrimary
                                         )
                                     }
@@ -971,10 +1049,13 @@ fun SmartMapScreen(
                         OutlinedTextField(
                             value = newLandmark,
                             onValueChange = { newLandmark = it },
-                            label = { Text("Mo'ljal (masalan: maktab yonida)") },
+                            label = { Text("Mo'ljal (ixtiyoriy)") },
+                            placeholder = { Text("Masalan: 1-qavat, o'ngdagi eshik yoki Dorixona yonida") },
                             singleLine = true,
                             enabled = !isSubmitting,
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("add_store_landmark_input")
                         )
 
                         // Mandatory Live Storefront Photo Section (Camera-only, no gallery)
