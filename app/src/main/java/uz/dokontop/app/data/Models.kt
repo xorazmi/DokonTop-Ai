@@ -337,9 +337,14 @@ data class Store(
     val storeTypeCode: String = "",
     val address: String = "",
     val landmark: String = "",
+    val landmarkNote: String = "",
+    val entranceLat: Double? = null,
+    val entranceLng: Double? = null,
     val photoUrl: String? = null,
+    val storefrontPhotoUrl: String? = null,
     val communicationRating: Double = 0.0,
     val isDoorPinVerified: Boolean = false,
+    val locationVerified: Boolean = false,
     val isOwnerVerified: Boolean = false,
     val hasVerifiedReceiptBadge: Boolean = false,
     val qrCodeId: String? = null,
@@ -347,6 +352,22 @@ data class Store(
 ) {
     val fullTitle: String
         get() = "$name · $branch"
+
+    val displayLat: Double
+        get() = entranceLat ?: lat
+
+    val displayLng: Double
+        get() = entranceLng ?: lng
+
+    val effectiveStorefrontPhotoUrl: String?
+        get() = storefrontPhotoUrl?.takeIf { it.isNotBlank() }
+            ?: photoUrl?.takeIf { it.isNotBlank() }
+
+    val effectiveLandmarkNote: String
+        get() = landmarkNote.ifBlank { landmark }
+
+    val isLocationVerified: Boolean
+        get() = locationVerified || isDoorPinVerified
 
     val normalizedTypeCode: String
         get() {

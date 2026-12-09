@@ -297,8 +297,8 @@ fun SmartMapScreen(
                 if (visited[j]) continue
                 val candidate = filteredStores[j]
                 android.location.Location.distanceBetween(
-                    anchor.store.lat, anchor.store.lng,
-                    candidate.store.lat, candidate.store.lng,
+                    anchor.store.displayLat, anchor.store.displayLng,
+                    candidate.store.displayLat, candidate.store.displayLng,
                     distResult
                 )
                 if (distResult[0] <= 15f) {
@@ -343,8 +343,8 @@ fun SmartMapScreen(
                         val isDealMode = uiState.activeMapFilter == MapFilter.YAROQLI_CHEGIRMA
 
                         if (cluster.size > 1) {
-                            val avgLat = cluster.map { it.store.lat }.average()
-                            val avgLng = cluster.map { it.store.lng }.average()
+                            val avgLat = cluster.map { it.store.displayLat }.average()
+                            val avgLng = cluster.map { it.store.displayLng }.average()
                             val bestTier = when {
                                 cluster.any { it.tier == StoreTier.GREEN } -> StoreTier.GREEN
                                 cluster.any { it.tier == StoreTier.AMBER } -> StoreTier.AMBER
@@ -401,7 +401,7 @@ fun SmartMapScreen(
                             }
 
                             val marker = Marker(mapView).apply {
-                                position = GeoPoint(metric.store.lat, metric.store.lng)
+                                position = GeoPoint(metric.store.displayLat, metric.store.displayLng)
                                 setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
                                 title = metric.store.fullTitle
                                 icon = createStorePillDrawable(
@@ -415,7 +415,7 @@ fun SmartMapScreen(
                                 setOnMarkerClickListener { _, _ ->
                                     activeClusterStores = emptyList()
                                     onSelectStore(metric.store.id)
-                                    mapView.controller.animateTo(GeoPoint(metric.store.lat, metric.store.lng))
+                                    mapView.controller.animateTo(GeoPoint(metric.store.displayLat, metric.store.displayLng))
                                     true
                                 }
                             }

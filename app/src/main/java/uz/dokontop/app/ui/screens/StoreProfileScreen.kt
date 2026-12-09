@@ -64,9 +64,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.Image
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Place
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Storefront
+import androidx.compose.material.icons.rounded.Verified
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.window.Dialog
+import coil.compose.SubcomposeAsyncImage
 import uz.dokontop.app.data.AlertStatus
 import uz.dokontop.app.data.DealReservation
 import uz.dokontop.app.data.ExpiryDeal
@@ -110,7 +116,10 @@ fun StoreProfileScreen(
     var showRatingSheet by remember { mutableStateOf(false) }
     var showNoReceiptSheet by remember { mutableStateOf(false) }
     var zoomedPhoto by remember { mutableStateOf<Triple<String, ProductVisualType, String?>?>(null) }
+    var showFullStorefrontPhoto by remember { mutableStateOf(false) }
     var reservingDeal by remember { mutableStateOf<ExpiryDeal?>(null) }
+    val storefrontPhotoUrl = metric.store.effectiveStorefrontPhotoUrl?.takeIf { it.isNotBlank() }
+    val landmarkNoteText = metric.store.effectiveLandmarkNote.trim()
 
     // CRITICAL 24-HOUR PRIVATE WARNING RULE: Never show PRIVATE_24H alerts publicly on Store Profile!
     val publicFeedAlerts = remember(storeAlerts) {
@@ -166,6 +175,121 @@ fun StoreProfileScreen(
             }
         }
 
+        // Storefront Photo Banner (when storefront_photo_url / photo_url is available)
+        if (storefrontPhotoUrl != null) {
+            item {
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = DokonColors.CardSurface,
+                    border = BorderStroke(1.dp, DokonColors.CardBorder),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(196.dp)
+                        .testTag("store_storefront_photo_card")
+                        .clickable { showFullStorefrontPhoto = true }
+                ) {
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        SubcomposeAsyncImage(
+                            model = storefrontPhotoUrl,
+                            contentDescription = "${metric.store.fullTitle} tashqi ko'rinishi",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                            loading = {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(DokonColors.SubtleSurface),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    CircularProgressIndicator(
+                                        color = DokonColors.BrandRose,
+                                        strokeWidth = 2.5.dp,
+                                        modifier = Modifier.size(28.dp)
+                                    )
+                                }
+                            },
+                            error = {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(DokonColors.SubtleSurface),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Storefront,
+                                            contentDescription = null,
+                                            tint = DokonColors.TextSecondary,
+                                            modifier = Modifier.size(32.dp)
+                                        )
+                                        Text(
+                                            text = "Rasmni yuklab bo'lmadi",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = DokonColors.TextSecondary
+                                        )
+                                    }
+                                }
+                            }
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .align(Alignment.BottomCenter)
+                                .background(
+                                    Brush.verticalGradient(
+                                        colors = listOf(
+                                            Color.Transparent,
+                                            DokonColors.JetBlack.copy(alpha = 0.78f)
+                                        )
+                                    )
+                                )
+                                .padding(horizontal = 14.dp, vertical = 12.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = "Do'kon kirish qismi",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (metric.store.isLocationVerified) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(DokonColors.QualityGreenSoft)
+                                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Verified,
+                                            contentDescription = null,
+                                            tint = DokonColors.QualityGreenDark,
+                                            modifier = Modifier.size(13.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(
+                                            text = "Joylashuv tasdiqlangan",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                            color = DokonColors.QualityGreenDark,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         // Nominations & Trust Hero Card (#18181B Jet Black)
         item {
             Surface(
@@ -179,6 +303,32 @@ fun StoreProfileScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        if (metric.store.isLocationVerified) {
+                            item {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(DokonColors.QualityGreenSoft)
+                                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                                        .testTag("store_location_verified_badge")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Verified,
+                                        contentDescription = null,
+                                        tint = DokonColors.QualityGreenDark,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = "Joylashuv tasdiqlangan ✓",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                        color = DokonColors.QualityGreenDark,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
                         if (metric.hasHonestReceiptBadge) {
                             item {
                                 Row(
@@ -229,7 +379,7 @@ fun StoreProfileScreen(
                                     )
                                 }
                             }
-                        } else if (!metric.hasHonestReceiptBadge) {
+                        } else if (!metric.hasHonestReceiptBadge && !metric.store.isLocationVerified) {
                             item {
                                 StatusPill(
                                     text = "Nazorat ostida",
@@ -366,6 +516,35 @@ fun StoreProfileScreen(
                                 style = MaterialTheme.typography.labelSmall,
                                 color = Color.White.copy(alpha = 0.8f),
                                 maxLines = 1
+                            )
+                        }
+                    }
+                    if (landmarkNoteText.isNotBlank()) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Color.White.copy(alpha = 0.08f))
+                                .padding(horizontal = 10.dp, vertical = 8.dp)
+                                .testTag("store_landmark_note"),
+                            verticalAlignment = Alignment.Top
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Place,
+                                contentDescription = "Mo'ljal",
+                                tint = DokonColors.BrandRose,
+                                modifier = Modifier
+                                    .padding(top = 1.dp)
+                                    .size(15.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Mo'ljal: $landmarkNoteText",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White.copy(alpha = 0.9f),
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
@@ -777,6 +956,76 @@ fun StoreProfileScreen(
                     )
                 }
                 Spacer(modifier = Modifier.height(16.dp))
+            }
+        }
+    }
+
+    if (showFullStorefrontPhoto && storefrontPhotoUrl != null) {
+        Dialog(onDismissRequest = { showFullStorefrontPhoto = false }) {
+            Surface(
+                shape = RoundedCornerShape(24.dp),
+                color = DokonColors.CardSurface,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = metric.store.fullTitle,
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = DokonColors.TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(onClick = { showFullStorefrontPhoto = false }) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Yopish")
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(300.dp)
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(DokonColors.SubtleSurface),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        SubcomposeAsyncImage(
+                            model = storefrontPhotoUrl,
+                            contentDescription = "${metric.store.fullTitle} rasmi",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                            loading = {
+                                CircularProgressIndicator(
+                                    color = DokonColors.BrandRose,
+                                    strokeWidth = 2.5.dp,
+                                    modifier = Modifier.size(30.dp)
+                                )
+                            }
+                        )
+                    }
+                    if (landmarkNoteText.isNotBlank()) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Rounded.Place,
+                                contentDescription = null,
+                                tint = DokonColors.BrandRose,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Mo'ljal: $landmarkNoteText",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = DokonColors.TextSecondary
+                            )
+                        }
+                    }
+                }
             }
         }
     }

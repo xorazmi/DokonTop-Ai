@@ -158,17 +158,17 @@ object OverpassStoreService {
         }
 
         return results
-            .sortedBy { haversineMeters(userLat, userLng, it.lat, it.lng) }
+            .sortedBy { haversineMeters(userLat, userLng, it.displayLat, it.displayLng) }
             .take(16)
     }
 
     private fun buildOfflineFallbackStores(lat: Double, lng: Double, areaLabel: String): List<Store> {
         val branchTag = areaLabel.substringAfter("·").trim().ifBlank { "Markaz" }
         val nearExisting = SampleData.initialStores.filter {
-            haversineMeters(lat, lng, it.lat, it.lng) <= 6500
+            haversineMeters(lat, lng, it.displayLat, it.displayLng) <= 6500
         }
         if (nearExisting.size >= 4) {
-            return nearExisting.sortedBy { haversineMeters(lat, lng, it.lat, it.lng) }
+            return nearExisting.sortedBy { haversineMeters(lat, lng, it.displayLat, it.displayLng) }
         }
 
         return listOf(

@@ -158,7 +158,7 @@ class DokonTopViewModel(application: Application) : AndroidViewModel(application
             val totalPenalty = storeAlerts.sumOf { it.penaltyApplied }
             val effectiveQuality = (store.baseQualityRating - totalPenalty).coerceIn(1.0, 5.0)
             val effectivePrice = store.basePriceRating.coerceIn(1.0, 5.0)
-            val distance = haversineMeters(state.userLat, state.userLng, store.lat, store.lng)
+            val distance = haversineMeters(state.userLat, state.userLng, store.displayLat, store.displayLng)
 
             val cartTotal = if (checkedCart.isEmpty()) {
                 state.products.take(5).sumOf { it.priceByStore[store.id] ?: it.avgPriceUzs }
@@ -338,7 +338,7 @@ class DokonTopViewModel(application: Application) : AndroidViewModel(application
         nearbyStoresJob = viewModelScope.launch {
             _uiState.update { it.copy(isFetchingNearbyStores = true) }
 
-            val supabaseResult = SupabaseStoreService.searchNearbyStores(
+            val primarySupabase = SupabaseStoreService.searchNearbyStores(
                 lat = lat,
                 lng = lng,
                 areaLabel = areaLabel,
@@ -347,6 +347,16 @@ class DokonTopViewModel(application: Application) : AndroidViewModel(application
                 filterTypes = filterTypes,
                 sortBy = sortBy
             )
+            val supabaseResult = if (primarySupabase.isSuccess) {
+                primarySupabase
+            } else {
+                SupabaseStoreService.getNearbyStores(
+                    lat = lat,
+                    lng = lng,
+                    areaLabel = areaLabel,
+                    radiusMeters = radiusMeters
+                )
+            }
             val supabaseStores = if (supabaseResult.isSuccess) supabaseResult.stores else emptyList()
 
             val overpassResult = if (supabaseStores.size < 6) {
@@ -356,7 +366,9 @@ class DokonTopViewModel(application: Application) : AndroidViewModel(application
             }
 
             val mergedRemote = supabaseStores + overpassResult.stores.filter { osm ->
-                supabaseStores.none { sb -> haversineMeters(sb.lat, sb.lng, osm.lat, osm.lng) < 20 }
+                supabaseStores.none { sb ->
+                    haversineMeters(sb.displayLat, sb.displayLng, osm.displayLat, osm.displayLng) < 20
+                }
             }
             val fetchedStores = mergedRemote
 
