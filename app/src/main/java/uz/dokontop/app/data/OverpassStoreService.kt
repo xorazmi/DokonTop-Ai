@@ -27,6 +27,9 @@ object OverpassStoreService {
         "https://overpass.kumi.systems/api/interpreter"
     )
 
+    private const val OSM_SHOP_REGEX =
+        "supermarket|convenience|grocery|general|kiosk|greengrocer|bakery|butcher|department_store|mall|wholesale"
+
     suspend fun fetchNearbyStores(
         lat: Double,
         lng: Double,
@@ -34,12 +37,13 @@ object OverpassStoreService {
         radiusMeters: Int = 2500
     ): OverpassFetchResult = withContext(Dispatchers.IO) {
         val query = """
-            [out:json][timeout:10];
+            [out:json][timeout:12];
             (
-              node["shop"~"supermarket|convenience|grocery|greengrocer"](around:$radiusMeters,$lat,$lng);
-              way["shop"~"supermarket|convenience|grocery|greengrocer"](around:$radiusMeters,$lat,$lng);
+              node["shop"~"$OSM_SHOP_REGEX"](around:$radiusMeters,$lat,$lng);
+              way["shop"~"$OSM_SHOP_REGEX"](around:$radiusMeters,$lat,$lng);
+              relation["shop"~"$OSM_SHOP_REGEX"](around:$radiusMeters,$lat,$lng);
             );
-            out center 24;
+            out center 60;
         """.trimIndent()
 
         for (endpoint in endpoints) {
@@ -49,7 +53,7 @@ object OverpassStoreService {
                 val conn = (url.openConnection() as HttpURLConnection).apply {
                     requestMethod = "GET"
                     connectTimeout = 7000
-                    readTimeout = 9000
+                    readTimeout = 10000
                     setRequestProperty("User-Agent", "DokonTopAndroid/1.0")
                     setRequestProperty("Accept", "application/json")
                 }
@@ -86,7 +90,7 @@ object OverpassStoreService {
     ): List<Store> {
         val root = JSONObject(jsonBody)
         val elements = root.optJSONArray("elements") ?: return emptyList()
-        val seenNames = mutableSetOf<String>()
+        val seenKeys = mutableSetOf<String>()
         val results = mutableListOf<Store>()
 
         for (i in 0 until elements.length()) {
@@ -103,19 +107,16 @@ object OverpassStoreService {
             val elLng = if (el.has("lon")) el.optDouble("lon", Double.NaN) else center?.optDouble("lon", Double.NaN) ?: Double.NaN
             if (elLat.isNaN() || elLng.isNaN()) continue
 
+            val elType = el.optString("type", "node").trim().lowercase().ifBlank { "node" }
             val idNum = el.optLong("id", i.toLong())
+            val canonicalOsmId = "$elType/$idNum"
             val dedupKey = "${rawName.lowercase()}_${(elLat * 500).roundToInt()}_${(elLng * 500).roundToInt()}"
-            if (!seenNames.add(dedupKey)) continue
+            if (!seenKeys.add(dedupKey)) continue
 
             val street = tags.optString("addr:street").trim()
             val branch = street.ifBlank { areaLabel.substringAfter("·").trim().ifBlank { "Yaqin filial" } }
-            val shopKind = tags.optString("shop", "supermarket")
-            val storeType = when (shopKind) {
-                "supermarket" -> "Supermarket"
-                "convenience" -> "Minimarket"
-                "greengrocer" -> "Meva-sabzavot"
-                else -> "Oziq-ovqat do'koni"
-            }
+            val shopKind = tags.optString("shop", "").trim().lowercase()
+            val classifiedType = StoreType.fromOsmShopTag(shopKind, rawName)
 
             val seed = abs((rawName + idNum).hashCode())
             val baseQuality = when {
@@ -148,18 +149,22 @@ object OverpassStoreService {
                     priceVotesCount = 40 + (seed % 150),
                     fastControlCount = 2 + (seed % 8),
                     hasFakeDiscountFlag = false,
-                    storeType = storeType,
+                    storeType = classifiedType.labelUz,
+                    storeTypeCode = classifiedType.code,
                     workingHours = hours,
                     phone = phone,
                     isOpen = true,
-                    avgResponseHours = (1.5 + (seed % 18) * 0.1).let { (it * 10.0).roundToInt() / 10.0 }
+                    avgResponseHours = (1.5 + (seed % 18) * 0.1).let { (it * 10.0).roundToInt() / 10.0 },
+                    osmId = canonicalOsmId,
+                    status = "approved",
+                    isFromSupabase = false
                 )
             )
         }
 
         return results
             .sortedBy { haversineMeters(userLat, userLng, it.displayLat, it.displayLng) }
-            .take(16)
+            .take(40)
     }
 
     private fun buildOfflineFallbackStores(lat: Double, lng: Double, areaLabel: String): List<Store> {

@@ -3,13 +3,15 @@ package uz.dokontop.app.data
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import uz.dokontop.app.ui.components.ProductVisualType
 import uz.dokontop.app.ui.theme.formatSom
@@ -224,7 +226,10 @@ class DokonTopViewModel(application: Application) : AndroidViewModel(application
                 }
             }.distinct()
             m.copy(nominations = noms)
-        }.sortedBy { it.distanceMeters }
+        }.sortedWith(
+            compareBy<StoreComputedMetrics> { it.distanceMeters }
+                .thenByDescending { it.store.isFromSupabase }
+        )
     }
 
     fun getAreaCleanShelfPercent(state: DokonTopUiState = _uiState.value): Int {
@@ -338,39 +343,49 @@ class DokonTopViewModel(application: Application) : AndroidViewModel(application
         nearbyStoresJob = viewModelScope.launch {
             _uiState.update { it.copy(isFetchingNearbyStores = true) }
 
-            val primarySupabase = SupabaseStoreService.searchNearbyStores(
-                lat = lat,
-                lng = lng,
-                areaLabel = areaLabel,
-                radiusMeters = radiusMeters,
-                searchQuery = searchQuery,
-                filterTypes = filterTypes,
-                sortBy = sortBy
-            )
-            val supabaseResult = if (primarySupabase.isSuccess) {
-                primarySupabase
-            } else {
-                SupabaseStoreService.getNearbyStores(
-                    lat = lat,
-                    lng = lng,
-                    areaLabel = areaLabel,
-                    radiusMeters = radiusMeters
-                )
-            }
-            val supabaseStores = if (supabaseResult.isSuccess) supabaseResult.stores else emptyList()
-
-            val overpassResult = if (supabaseStores.size < 6) {
-                OverpassStoreService.fetchNearbyStores(lat, lng, areaLabel, radiusMeters = radiusMeters)
-            } else {
-                OverpassFetchResult(emptyList(), isFromLiveOsm = false)
-            }
-
-            val mergedRemote = supabaseStores + overpassResult.stores.filter { osm ->
-                supabaseStores.none { sb ->
-                    haversineMeters(sb.displayLat, sb.displayLng, osm.displayLat, osm.displayLng) < 20
+            val (approvedSupabaseStores, overpassResult) = coroutineScope {
+                val supabaseDeferred = async {
+                    val primarySupabase = SupabaseStoreService.searchNearbyStores(
+                        lat = lat,
+                        lng = lng,
+                        areaLabel = areaLabel,
+                        radiusMeters = radiusMeters,
+                        searchQuery = searchQuery,
+                        filterTypes = filterTypes,
+                        sortBy = sortBy
+                    )
+                    val supabaseResult = if (primarySupabase.isSuccess) {
+                        primarySupabase
+                    } else {
+                        SupabaseStoreService.getNearbyStores(
+                            lat = lat,
+                            lng = lng,
+                            areaLabel = areaLabel,
+                            radiusMeters = radiusMeters
+                        )
+                    }
+                    if (supabaseResult.isSuccess) {
+                        supabaseResult.stores.filter { it.isApproved }
+                    } else {
+                        emptyList()
+                    }
                 }
+                val overpassDeferred = async {
+                    OverpassStoreService.fetchNearbyStores(
+                        lat = lat,
+                        lng = lng,
+                        areaLabel = areaLabel,
+                        radiusMeters = radiusMeters
+                    )
+                }
+                supabaseDeferred.await() to overpassDeferred.await()
             }
-            val fetchedStores = mergedRemote
+
+            val supabaseStores = approvedSupabaseStores
+            val uniqueOsmStores = overpassResult.stores.filter { osm ->
+                supabaseStores.none { sb -> isDuplicateStore(sb, osm) }
+            }
+            val fetchedStores = supabaseStores + uniqueOsmStores
 
             _uiState.update { state ->
                 val activeAlertStoreIds = state.alerts.map { it.storeId }.toSet() +
@@ -378,7 +393,9 @@ class DokonTopViewModel(application: Application) : AndroidViewModel(application
                     state.activeBusinessStoreId
                 val preservedCore = state.stores.filter { it.id in activeAlertStoreIds }
                 val fetchedIds = fetchedStores.map { it.id }.toSet()
-                val mergedStores = fetchedStores + preservedCore.filterNot { it.id in fetchedIds }
+                val mergedStores = fetchedStores + preservedCore.filter { core ->
+                    core.id !in fetchedIds && fetchedStores.none { fetched -> isDuplicateStore(fetched, core) }
+                }
                 val hydratedProducts = hydrateProductsForStores(state.products, fetchedStores)
                 val closestId = fetchedStores.firstOrNull()?.id ?: state.selectedMapStoreId
 
@@ -432,6 +449,52 @@ class DokonTopViewModel(application: Application) : AndroidViewModel(application
             }
         }
     }
+
+    private fun isDuplicateStore(primary: Store, candidate: Store): Boolean {
+        if (primary.id == candidate.id) return true
+        val primaryOsmId = canonicalOsmId(primary.osmId ?: primary.id.takeIf { it.startsWith("osm_") })
+        val candidateOsmId = canonicalOsmId(candidate.osmId ?: candidate.id.takeIf { it.startsWith("osm_") })
+        if (primaryOsmId != null && candidateOsmId != null && primaryOsmId == candidateOsmId) {
+            return true
+        }
+        val distanceMeters = haversineMeters(
+            primary.displayLat,
+            primary.displayLng,
+            candidate.displayLat,
+            candidate.displayLng
+        )
+        return distanceMeters <= 20 && areStoreNamesMatching(primary.name, candidate.name)
+    }
+
+    private fun canonicalOsmId(raw: String?): String? {
+        val cleaned = raw?.trim()?.lowercase().orEmpty()
+        if (cleaned.isBlank()) return null
+        return cleaned
+            .removePrefix("osm_")
+            .removePrefix("node/")
+            .removePrefix("way/")
+            .removePrefix("relation/")
+            .trim()
+            .ifBlank { null }
+    }
+
+    private fun areStoreNamesMatching(nameA: String, nameB: String): Boolean {
+        val a = normalizeStoreNameForDedup(nameA)
+        val b = normalizeStoreNameForDedup(nameB)
+        if (a.isBlank() || b.isBlank()) return false
+        if (a == b) return true
+        return (a.length >= 3 && b.contains(a)) || (b.length >= 3 && a.contains(b))
+    }
+
+    private fun normalizeStoreNameForDedup(raw: String): String =
+        raw.lowercase()
+            .replace("'", "")
+            .replace("’", "")
+            .replace("`", "")
+            .replace("ʻ", "")
+            .replace(Regex("[^a-z0-9а-яё\\s]"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
 
     private fun hydrateProductsForStores(products: List<Product>, newStores: List<Store>): List<Product> {
         if (newStores.isEmpty()) return products

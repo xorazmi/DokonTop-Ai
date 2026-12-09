@@ -46,7 +46,9 @@ data class SupabaseStoreDto(
     val avgResponseHours: Double = 2.4,
     val communicationRating: Double = 0.0,
     val reviewCount: Int = 0,
-    val qrCodeId: String? = null
+    val qrCodeId: String? = null,
+    val osmId: String? = null,
+    val status: String = "approved"
 )
 
 object SupabaseStoreService {
@@ -252,7 +254,7 @@ object SupabaseStoreService {
 
             val payload = JSONObject().apply {
                 put("name", name.trim())
-                put("store_type", storeTypeCode.trim().lowercase())
+                put("store_type", StoreType.fromCodeOrLabel(storeTypeCode).code)
                 put("lat", lat)
                 put("lng", lng)
                 put("entrance_lat", lat)
@@ -403,11 +405,14 @@ object SupabaseStoreService {
             avgResponseHours = obj.optNullableDouble("avg_response_hours") ?: 2.4,
             communicationRating = obj.optDouble("communication_rating", 0.0).takeIf { !it.isNaN() } ?: 0.0,
             reviewCount = obj.optInt("review_count", 0),
-            qrCodeId = obj.optCleanString("qr_code_id")
+            qrCodeId = obj.optCleanString("qr_code_id"),
+            osmId = obj.optCleanString("osm_id"),
+            status = obj.optCleanString("status")?.lowercase() ?: "approved"
         )
     }
 
     private fun SupabaseStoreDto.toStore(areaLabel: String): Store {
+        val resolvedType = StoreType.fromCodeOrLabel(storeType)
         val resolvedLandmark = landmarkNote.ifBlank { landmark }
         val resolvedPhoto = storefrontPhotoUrl?.takeIf { it.isNotBlank() }
             ?: photoUrl?.takeIf { it.isNotBlank() }
@@ -428,9 +433,9 @@ object SupabaseStoreService {
             qualityVotesCount = reviewCount,
             priceVotesCount = reviewCount,
             fastControlCount = 0,
-            storeType = mapStoreTypeLabel(storeType),
+            storeType = resolvedType.labelUz,
             avgResponseHours = avgResponseHours,
-            storeTypeCode = storeType,
+            storeTypeCode = resolvedType.code,
             address = address,
             landmark = resolvedLandmark,
             landmarkNote = resolvedLandmark,
@@ -442,16 +447,10 @@ object SupabaseStoreService {
             isOwnerVerified = isOwnerVerified,
             hasVerifiedReceiptBadge = hasVerifiedReceiptBadge,
             qrCodeId = qrCodeId,
+            osmId = osmId,
+            status = status,
             isFromSupabase = true
         )
-    }
-
-    private fun mapStoreTypeLabel(code: String): String = when (code) {
-        "market" -> "Oddiy do'kon"
-        "minimarket" -> "Minimarket"
-        "supermarket" -> "Supermarket"
-        "gipermarket" -> "Gipermarket"
-        else -> "Do'kon"
     }
 
     private fun JSONObject.optCleanString(key: String): String? {

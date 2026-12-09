@@ -119,6 +119,7 @@ import uz.dokontop.app.data.MapFilter
 import uz.dokontop.app.data.StoreComputedMetrics
 import uz.dokontop.app.data.StoreNomination
 import uz.dokontop.app.data.StoreTier
+import uz.dokontop.app.data.StoreType
 import uz.dokontop.app.ui.components.CrispCard
 import uz.dokontop.app.ui.components.OfflineCacheStrip
 import uz.dokontop.app.ui.components.StatusPill
@@ -585,12 +586,7 @@ fun SmartMapScreen(
 
             // Radius (500m - 5km) va 4 xil do'kon turi filtrlari
             val radiusOptions = listOf(500 to "500 m", 1000 to "1 km", 2000 to "2 km", 5000 to "5 km")
-            val typeOptions = listOf(
-                "market" to "Oddiy do'kon",
-                "minimarket" to "Minimarket",
-                "supermarket" to "Supermarket",
-                "gipermarket" to "Gipermarket"
-            )
+            val typeOptions = StoreType.entries.map { it.code to it.labelUz }
             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 items(radiusOptions) { (meters, label) ->
                     val active = uiState.mapRadiusMeters == meters
@@ -894,12 +890,7 @@ fun SmartMapScreen(
                                 .testTag("add_store_name_input")
                         )
 
-                        val types = listOf(
-                            "market" to "Do'kon",
-                            "minimarket" to "Mini",
-                            "supermarket" to "Super",
-                            "gipermarket" to "Giper"
-                        )
+                        val types = StoreType.entries.map { it.code to it.shortLabelUz }
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             items(types) { (code, title) ->
                                 val selected = newType == code

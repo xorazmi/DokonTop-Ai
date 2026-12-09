@@ -14,6 +14,53 @@ enum class StoreTier {
     RED
 }
 
+enum class StoreType(
+    val code: String,
+    val labelUz: String,
+    val shortLabelUz: String
+) {
+    SMALL_SHOP("market", "Kichik do'kon", "Do'kon"),
+    MINIMARKET("minimarket", "Minimarket", "Mini"),
+    SUPERMARKET("supermarket", "Supermarket", "Super"),
+    HYPERMARKET("gipermarket", "Gipermarket", "Giper");
+
+    companion object {
+        fun fromCodeOrLabel(raw: String?): StoreType {
+            val v = raw?.trim()?.lowercase().orEmpty()
+            return when (v) {
+                "gipermarket", "hypermarket", "department_store", "mall", "wholesale" -> HYPERMARKET
+                "supermarket" -> SUPERMARKET
+                "minimarket", "grocery" -> MINIMARKET
+                "market", "small_shop", "mahalla", "kiosk", "convenience",
+                "bakery", "greengrocer", "butcher", "general" -> SMALL_SHOP
+                else -> when {
+                    "giper" in v || "hyper" in v || "mall" in v || "wholesale" in v || "department" in v -> HYPERMARKET
+                    "super" in v -> SUPERMARKET
+                    "mini" in v || "grocery" in v -> MINIMARKET
+                    else -> SMALL_SHOP
+                }
+            }
+        }
+
+        fun fromOsmShopTag(shopTag: String?, storeName: String = ""): StoreType {
+            val tag = shopTag?.trim()?.lowercase().orEmpty()
+            val name = storeName.trim().lowercase()
+            return when (tag) {
+                "department_store", "mall", "wholesale" -> HYPERMARKET
+                "supermarket" -> SUPERMARKET
+                "grocery" -> MINIMARKET
+                "kiosk", "convenience", "bakery", "greengrocer", "butcher", "general" -> SMALL_SHOP
+                else -> when {
+                    "giper" in name || "hyper" in name || "mall" in name -> HYPERMARKET
+                    "supermarket" in name -> SUPERMARKET
+                    "mini" in name || "market" in name || "oziq-ovqat" in name -> MINIMARKET
+                    else -> SMALL_SHOP
+                }
+            }
+        }
+    }
+}
+
 enum class ProductCategory(val titleUz: String) {
     BARCHASI("Barchasi"),
     SUT("Sut"),
@@ -348,6 +395,8 @@ data class Store(
     val isOwnerVerified: Boolean = false,
     val hasVerifiedReceiptBadge: Boolean = false,
     val qrCodeId: String? = null,
+    val osmId: String? = null,
+    val status: String = "approved",
     val isFromSupabase: Boolean = false
 ) {
     val fullTitle: String
@@ -369,18 +418,14 @@ data class Store(
     val isLocationVerified: Boolean
         get() = locationVerified || isDoorPinVerified
 
+    val isApproved: Boolean
+        get() = status.isBlank() || status.equals("approved", ignoreCase = true)
+
+    val storeTypeEnum: StoreType
+        get() = StoreType.fromCodeOrLabel(storeTypeCode.ifBlank { storeType })
+
     val normalizedTypeCode: String
-        get() {
-            val raw = storeTypeCode.trim().lowercase()
-            if (raw.isNotBlank()) return raw
-            val label = storeType.lowercase()
-            return when {
-                "giper" in label -> "gipermarket"
-                "super" in label -> "supermarket"
-                "mini" in label -> "minimarket"
-                else -> "market"
-            }
-        }
+        get() = storeTypeEnum.code
 }
 
 data class QualityAlert(
