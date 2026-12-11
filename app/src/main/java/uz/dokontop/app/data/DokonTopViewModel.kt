@@ -42,13 +42,20 @@ class DokonTopViewModel(application: Application) : AndroidViewModel(application
             !FeatureFlags.ENABLE_BUDGET_AND_RECEIPTS &&
             !FeatureFlags.ENABLE_NASIYA &&
             !FeatureFlags.ENABLE_FAMILY_BASKET &&
-            !FeatureFlags.ENABLE_BUSINESS_DASHBOARD &&
             !FeatureFlags.ENABLE_COMPLAINTS
 
     init {
+        SupabaseAuthService.init(getApplication())
+        val cachedProfile = SupabaseAuthService.getCachedProfile()
+        if (cachedProfile != null) {
+            _uiState.update { it.copy(authProfile = cachedProfile) }
+        }
         if (isPureRealMode) {
             refreshNearbyStores(silent = true)
             refreshRealDeals(silent = true)
+            if (FeatureFlags.ENABLE_PROFILE_AUTH) {
+                restoreAuthSessionAsync()
+            }
         } else {
             loadCachedState()
             startCountdownTicker()
@@ -651,6 +658,11 @@ class DokonTopViewModel(application: Application) : AndroidViewModel(application
                     state.copy(
                         realDeals = updatedDeals,
                         realDealReservations = listOf(created) + state.realDealReservations,
+                        buyerReservations = if (state.authProfile != null) {
+                            listOf(created) + state.buyerReservations.filterNot { it.reservationCode == created.reservationCode }
+                        } else {
+                            state.buyerReservations
+                        },
                         snackbarMessage = "Band qilindi! Kod: ${created.reservationCode}$notifSuffix"
                     )
                 }
@@ -1946,4 +1958,403 @@ class DokonTopViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    // ---------- PHASE 2: REAL SUPABASE AUTH, PROFILE, BUSINESS CABINET & AI RADAR ----------
+
+    private fun restoreAuthSessionAsync() {
+        viewModelScope.launch {
+            val synced = SupabaseAuthService.restoreAndSyncSession()
+            _uiState.update { it.copy(authProfile = synced) }
+            if (synced != null) {
+                if (synced.phone.isNotBlank()) {
+                    refreshBuyerReservations(silent = true)
+                }
+                if (synced.isSeller && !synced.managedStoreId.isNullOrBlank()) {
+                    refreshSellerBusinessData(silent = true)
+                }
+            }
+        }
+    }
+
+    fun signIn(
+        email: String,
+        password: String,
+        onResult: (Boolean, String?) -> Unit
+    ) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isAuthLoading = true) }
+            val result = SupabaseAuthService.signIn(email, password)
+            _uiState.update { state ->
+                state.copy(
+                    isAuthLoading = false,
+                    authProfile = if (result.isSuccess && result.profile != null) result.profile else state.authProfile,
+                    snackbarMessage = if (result.isSuccess) result.message ?: "Tizimga kirdingiz!" else state.snackbarMessage
+                )
+            }
+            if (result.isSuccess && result.profile != null) {
+                if (result.profile.phone.isNotBlank()) {
+                    refreshBuyerReservations(silent = true)
+                }
+                if (result.profile.isSeller && !result.profile.managedStoreId.isNullOrBlank()) {
+                    refreshSellerBusinessData(silent = true)
+                }
+            }
+            onResult(result.isSuccess, result.message)
+        }
+    }
+
+    fun signUp(
+        fullName: String,
+        phone: String,
+        email: String,
+        password: String,
+        role: String,
+        onResult: (Boolean, Boolean, String?) -> Unit
+    ) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isAuthLoading = true) }
+            val result = SupabaseAuthService.signUp(
+                fullName = fullName,
+                phone = phone,
+                email = email,
+                password = password,
+                role = role
+            )
+            _uiState.update { state ->
+                state.copy(
+                    isAuthLoading = false,
+                    authProfile = if (result.isSuccess && result.profile != null) result.profile else state.authProfile,
+                    snackbarMessage = if (result.isSuccess && !result.requiresEmailConfirmation) {
+                        result.message ?: "Hisob yaratildi!"
+                    } else {
+                        state.snackbarMessage
+                    }
+                )
+            }
+            if (result.isSuccess && result.profile != null && result.profile.phone.isNotBlank()) {
+                refreshBuyerReservations(silent = true)
+            }
+            onResult(result.isSuccess, result.requiresEmailConfirmation, result.message)
+        }
+    }
+
+    fun signOut() {
+        viewModelScope.launch {
+            SupabaseAuthService.signOut()
+            _uiState.update { state ->
+                state.copy(
+                    authProfile = null,
+                    buyerReservations = emptyList(),
+                    managedStore = null,
+                    sellerStoreDeals = emptyList(),
+                    sellerStoreReservations = emptyList(),
+                    sellerAiRadarReport = null,
+                    snackbarMessage = "Tizimdan chiqdingiz."
+                )
+            }
+        }
+    }
+
+    fun switchUserRole(newRole: String) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isUpdatingRole = true) }
+            val result = SupabaseAuthService.updateUserRole(newRole)
+            _uiState.update { state ->
+                state.copy(
+                    isUpdatingRole = false,
+                    authProfile = if (result.isSuccess && result.profile != null) result.profile else state.authProfile,
+                    snackbarMessage = result.message ?: state.snackbarMessage
+                )
+            }
+            val updated = result.profile
+            if (result.isSuccess && updated != null && updated.isSeller && !updated.managedStoreId.isNullOrBlank()) {
+                refreshSellerBusinessData(silent = true)
+            }
+        }
+    }
+
+    fun refreshBuyerReservations(silent: Boolean = false) {
+        val phone = _uiState.value.authProfile?.phone?.trim().orEmpty()
+        if (phone.length < 7) {
+            _uiState.update { it.copy(buyerReservations = emptyList(), isFetchingBuyerReservations = false) }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isFetchingBuyerReservations = true) }
+            val fetched = SupabaseStoreService.fetchReservationsByBuyerPhone(phone)
+            _uiState.update { state ->
+                state.copy(
+                    isFetchingBuyerReservations = false,
+                    buyerReservations = fetched,
+                    snackbarMessage = if (!silent && fetched.isEmpty()) {
+                        "Hozircha faol bandlov topilmadi"
+                    } else {
+                        state.snackbarMessage
+                    }
+                )
+            }
+        }
+    }
+
+    fun searchApprovedStoresForLinking(
+        query: String,
+        onResult: (List<Store>) -> Unit
+    ) {
+        viewModelScope.launch {
+            val results = SupabaseStoreService.searchApprovedStores(query = query, limit = 30)
+            onResult(results)
+        }
+    }
+
+    fun linkManagedStore(
+        store: Store,
+        ownerPhone: String,
+        ownerTelegramChatId: String?,
+        onResult: (Boolean, String?) -> Unit
+    ) {
+        val profile = _uiState.value.authProfile
+        if (profile == null) {
+            onResult(false, "Avval tizimga kiring.")
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLinkingStore = true) }
+            val (storeLinked, storeErr) = SupabaseStoreService.linkStoreToOwner(
+                storeId = store.id,
+                ownerUserId = profile.userId,
+                ownerPhone = ownerPhone,
+                ownerTelegramChatId = ownerTelegramChatId
+            )
+            if (!storeLinked) {
+                _uiState.update { it.copy(isLinkingStore = false) }
+                onResult(false, storeErr ?: "Do'konni bog'lab bo'lmadi.")
+                return@launch
+            }
+
+            val profileUpdated = SupabaseAuthService.updateManagedStoreId(store.id)
+            if (!profileUpdated) {
+                _uiState.update { it.copy(isLinkingStore = false) }
+                onResult(false, "Profilni yangilab bo'lmadi. Qayta urinib ko'ring.")
+                return@launch
+            }
+
+            val updatedProfile = profile.copy(managedStoreId = store.id, role = "seller")
+            val updatedStore = store.copy(
+                ownerPhone = ownerPhone.trim(),
+                ownerTelegramChatId = ownerTelegramChatId?.trim()?.takeIf { it.isNotBlank() },
+                isPartner = true,
+                isOwnerVerified = true
+            )
+
+            _uiState.update { state ->
+                state.copy(
+                    isLinkingStore = false,
+                    authProfile = updatedProfile,
+                    managedStore = updatedStore,
+                    stores = state.stores.map { if (it.id == updatedStore.id) updatedStore else it },
+                    snackbarMessage = "${updatedStore.name} biznes kabinetga ulandi!"
+                )
+            }
+            refreshSellerBusinessData(silent = true)
+            onResult(true, null)
+        }
+    }
+
+    fun refreshSellerBusinessData(silent: Boolean = false) {
+        val storeId = _uiState.value.authProfile?.managedStoreId?.trim().orEmpty()
+        if (storeId.isBlank()) return
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(isFetchingBusinessData = true) }
+            val (store, dealsResult, reservations) = coroutineScope {
+                val storeDeferred = async {
+                    SupabaseStoreService.fetchStoreById(storeId)
+                        ?: _uiState.value.stores.firstOrNull { it.id == storeId }
+                        ?: _uiState.value.managedStore
+                }
+                val dealsDeferred = async { SupabaseStoreService.fetchAllDealsForStore(storeId) }
+                val resDeferred = async { SupabaseStoreService.fetchReservationsByStore(storeId) }
+                Triple(storeDeferred.await(), dealsDeferred.await(), resDeferred.await())
+            }
+
+            val resolvedStoreName = store?.name.orEmpty()
+            val enrichedDeals = dealsResult.deals.map { d ->
+                if (d.storeName.isBlank() && resolvedStoreName.isNotBlank()) d.copy(storeName = resolvedStoreName) else d
+            }
+            val enrichedReservations = reservations.map { r ->
+                if (r.storeName.isBlank() && resolvedStoreName.isNotBlank()) r.copy(storeName = resolvedStoreName) else r
+            }
+
+            _uiState.update { state ->
+                state.copy(
+                    isFetchingBusinessData = false,
+                    managedStore = store ?: state.managedStore,
+                    sellerStoreDeals = if (dealsResult.isSuccess) enrichedDeals else state.sellerStoreDeals,
+                    sellerStoreReservations = enrichedReservations,
+                    snackbarMessage = if (!silent && !dealsResult.isSuccess) {
+                        dealsResult.errorMessage ?: "Ma'lumotlarni yangilab bo'lmadi."
+                    } else {
+                        state.snackbarMessage
+                    }
+                )
+            }
+        }
+    }
+
+    fun createSellerRealDeal(
+        title: String,
+        originalPriceUzs: Int,
+        dealPriceUzs: Int,
+        quantity: Int,
+        unit: String,
+        durationHours: Int,
+        onResult: (Boolean, String?) -> Unit
+    ) {
+        val storeId = _uiState.value.authProfile?.managedStoreId?.trim().orEmpty()
+        val storeName = _uiState.value.managedStore?.name.orEmpty()
+        if (storeId.isBlank()) {
+            onResult(false, "Avval do'koningizni bog'lang.")
+            return
+        }
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(isSavingSellerDeal = true) }
+            val (created, err) = SupabaseStoreService.createRealDeal(
+                storeId = storeId,
+                storeName = storeName,
+                title = title,
+                originalPriceUzs = originalPriceUzs,
+                dealPriceUzs = dealPriceUzs,
+                quantityTotal = quantity,
+                unit = unit,
+                durationHours = durationHours
+            )
+            if (created != null) {
+                _uiState.update { state ->
+                    state.copy(
+                        isSavingSellerDeal = false,
+                        sellerStoreDeals = listOf(created) + state.sellerStoreDeals.filterNot { it.id == created.id },
+                        realDeals = listOf(created) + state.realDeals.filterNot { it.id == created.id },
+                        snackbarMessage = "Chegirma joylandi! Xaridorlarga darhol ko'rinadi."
+                    )
+                }
+                refreshRealDeals(silent = true)
+                onResult(true, null)
+            } else {
+                _uiState.update { it.copy(isSavingSellerDeal = false) }
+                onResult(false, err ?: "Chegirmani saqlab bo'lmadi.")
+            }
+        }
+    }
+
+    fun deactivateSellerRealDeal(dealId: String) {
+        viewModelScope.launch {
+            val (ok, err) = SupabaseStoreService.deactivateRealDeal(dealId)
+            _uiState.update { state ->
+                if (ok) {
+                    state.copy(
+                        sellerStoreDeals = state.sellerStoreDeals.map { d ->
+                            if (d.id == dealId) d.copy(isActive = false) else d
+                        },
+                        realDeals = state.realDeals.filterNot { it.id == dealId },
+                        snackbarMessage = "Chegirma to'xtatildi."
+                    )
+                } else {
+                    state.copy(snackbarMessage = err ?: "Chegirmani to'xtatib bo'lmadi.")
+                }
+            }
+        }
+    }
+
+    fun updateSellerReservationStatus(reservationId: String, newStatus: String) {
+        if (reservationId.isBlank()) return
+        viewModelScope.launch {
+            val (ok, err) = SupabaseStoreService.updateReservationStatus(reservationId, newStatus)
+            _uiState.update { state ->
+                if (ok) {
+                    val label = if (newStatus == "completed") "Bandlov topshirildi ✓" else "Bandlov bekor qilindi."
+                    state.copy(
+                        sellerStoreReservations = state.sellerStoreReservations.map { r ->
+                            if (r.id == reservationId) r.copy(status = newStatus) else r
+                        },
+                        buyerReservations = state.buyerReservations.map { r ->
+                            if (r.id == reservationId) r.copy(status = newStatus) else r
+                        },
+                        snackbarMessage = label
+                    )
+                } else {
+                    state.copy(snackbarMessage = err ?: "Holatni yangilab bo'lmadi.")
+                }
+            }
+        }
+    }
+
+    fun runSellerAiDemandRadar() {
+        val state = _uiState.value
+        val storeId = state.authProfile?.managedStoreId?.trim().orEmpty()
+        if (storeId.isBlank()) {
+            showNotice("Avval do'koningizni bog'lang.")
+            return
+        }
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(isRunningSellerAiRadar = true) }
+
+            val (store, dealsResult, reservations, signals) = coroutineScope {
+                val storeDeferred = async {
+                    state.managedStore
+                        ?: SupabaseStoreService.fetchStoreById(storeId)
+                        ?: state.stores.firstOrNull { it.id == storeId }
+                }
+                val dealsDeferred = async { SupabaseStoreService.fetchAllDealsForStore(storeId) }
+                val resDeferred = async { SupabaseStoreService.fetchReservationsByStore(storeId) }
+                val sigDeferred = async { SupabaseStoreService.fetchRecentAiSearchSignals(limit = 35) }
+                Quad(storeDeferred.await(), dealsDeferred.await(), resDeferred.await(), sigDeferred.await())
+            }
+
+            val resolvedStore = store ?: Store(
+                id = storeId,
+                name = "Mening do'konim",
+                branch = "",
+                district = state.selectedDistrict,
+                lat = state.searchCenterLat,
+                lng = state.searchCenterLng,
+                baseQualityRating = 0.0,
+                basePriceRating = 0.0,
+                qualityVotesCount = 0,
+                priceVotesCount = 0,
+                fastControlCount = 0,
+                storeType = "Market",
+                workingHours = "",
+                phone = state.authProfile?.phone.orEmpty(),
+                isOpen = true,
+                avgResponseHours = 0.0,
+                isPartner = true
+            )
+
+            val freshDeals = if (dealsResult.isSuccess) dealsResult.deals else state.sellerStoreDeals
+            val report = GeminiAiService.analyzeSellerDemandRadar(
+                store = resolvedStore,
+                storeDeals = freshDeals,
+                storeReservations = reservations,
+                recentSearchSignals = signals
+            )
+
+            _uiState.update { current ->
+                current.copy(
+                    isRunningSellerAiRadar = false,
+                    managedStore = resolvedStore,
+                    sellerStoreDeals = freshDeals,
+                    sellerStoreReservations = reservations,
+                    sellerAiRadarReport = report,
+                    snackbarMessage = if (!report.isSuccess) {
+                        report.errorMessage ?: "AI tahlilini yaratib bo'lmadi."
+                    } else {
+                        "AI Talab Radari yangilandi!"
+                    }
+                )
+            }
+        }
+    }
+
+    private data class Quad<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
 }

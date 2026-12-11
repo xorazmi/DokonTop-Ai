@@ -618,6 +618,49 @@ data class AiMapSearchResult(
     val errorMessage: String? = null
 )
 
+data class UserProfile(
+    val userId: String,
+    val email: String,
+    val fullName: String,
+    val phone: String,
+    val role: String = "buyer",
+    val managedStoreId: String? = null
+) {
+    val isSeller: Boolean
+        get() = role.equals("seller", ignoreCase = true)
+
+    val initials: String
+        get() {
+            val parts = fullName.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
+            return when {
+                parts.size >= 2 -> "${parts[0].first().uppercaseChar()}${parts[1].first().uppercaseChar()}"
+                parts.size == 1 -> parts[0].take(2).uppercase()
+                email.isNotBlank() -> email.take(2).uppercase()
+                else -> "DT"
+            }
+        }
+}
+
+data class AiSearchSignalRecord(
+    val id: String,
+    val queryText: String,
+    val areaLabel: String,
+    val matchedCount: Int,
+    val createdAt: String?
+)
+
+data class SellerAiRadarReport(
+    val demandInsights: List<String>,
+    val pricingAdvice: String,
+    val actionSteps: List<String>,
+    val analyzedDealsCount: Int,
+    val analyzedReservationsCount: Int,
+    val analyzedSignalsCount: Int,
+    val generatedAtLabel: String,
+    val isSuccess: Boolean,
+    val errorMessage: String? = null
+)
+
 data class StoreRoiStats(
     val savedSpoilageRevenueUzs: Int,
     val activeDealsCount: Int,
@@ -697,5 +740,19 @@ data class DokonTopUiState(
     val realDealReservations: List<RealDealReservation> = emptyList(),
     val isAiSearching: Boolean = false,
     val aiSearchResult: AiMapSearchResult? = null,
+    // Phase 2: Real Auth Profile + Real Business Dashboard + AI Demand Radar
+    val authProfile: UserProfile? = null,
+    val isAuthLoading: Boolean = false,
+    val isUpdatingRole: Boolean = false,
+    val buyerReservations: List<RealDealReservation> = emptyList(),
+    val isFetchingBuyerReservations: Boolean = false,
+    val managedStore: Store? = null,
+    val sellerStoreDeals: List<RealDeal> = emptyList(),
+    val sellerStoreReservations: List<RealDealReservation> = emptyList(),
+    val isFetchingBusinessData: Boolean = false,
+    val isLinkingStore: Boolean = false,
+    val isSavingSellerDeal: Boolean = false,
+    val isRunningSellerAiRadar: Boolean = false,
+    val sellerAiRadarReport: SellerAiRadarReport? = null,
     val snackbarMessage: String? = null
 )

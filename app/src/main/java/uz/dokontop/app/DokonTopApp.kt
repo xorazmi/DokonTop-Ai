@@ -28,11 +28,13 @@ import androidx.compose.material.icons.outlined.LocalOffer
 import androidx.compose.material.icons.outlined.Map
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.ShoppingCart
+import androidx.compose.material.icons.outlined.Storefront
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.LocalOffer
 import androidx.compose.material.icons.rounded.Map
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.ShoppingCart
+import androidx.compose.material.icons.rounded.Storefront
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -70,7 +72,9 @@ import uz.dokontop.app.ui.screens.BusinessCabinetScreen
 import uz.dokontop.app.ui.screens.HomeScreen
 import uz.dokontop.app.ui.screens.ProductDetailScreen
 import uz.dokontop.app.ui.screens.ProfileScreen
+import uz.dokontop.app.ui.screens.RealBusinessDashboardScreen
 import uz.dokontop.app.ui.screens.RealDealsScreen
+import uz.dokontop.app.ui.screens.RealProfileScreen
 import uz.dokontop.app.ui.screens.ScannerScreen
 import uz.dokontop.app.ui.screens.SmartCartScreen
 import uz.dokontop.app.ui.screens.SmartMapScreen
@@ -86,6 +90,7 @@ enum class ShopperTab(
     HOME("Asosiy", Icons.Rounded.Home, Icons.Outlined.Home),
     MAP("Xarita", Icons.Rounded.Map, Icons.Outlined.Map),
     DEALS("Chegirmalar", Icons.Rounded.LocalOffer, Icons.Outlined.LocalOffer),
+    BUSINESS("Biznes", Icons.Rounded.Storefront, Icons.Outlined.Storefront),
     CART("Savat", Icons.Rounded.ShoppingCart, Icons.Outlined.ShoppingCart),
     PROFILE("Profil", Icons.Rounded.Person, Icons.Outlined.Person)
 }
@@ -123,13 +128,15 @@ fun DokonTopApp(
         viewModel.getAreaCleanShelfPercent(uiState)
     }
 
-    val visibleTabs = remember {
+    val isSellerSignedIn = uiState.authProfile?.isSeller == true
+    val visibleTabs = remember(isSellerSignedIn) {
         buildList {
             if (FeatureFlags.hasAnyLegacyShopperExtras) add(ShopperTab.HOME)
             if (FeatureFlags.ENABLE_REAL_AI_MAP) add(ShopperTab.MAP)
             if (FeatureFlags.ENABLE_REAL_DEALS) add(ShopperTab.DEALS)
+            if (FeatureFlags.ENABLE_BUSINESS_DASHBOARD && isSellerSignedIn) add(ShopperTab.BUSINESS)
             if (FeatureFlags.ENABLE_SMART_BASKET) add(ShopperTab.CART)
-            if (FeatureFlags.hasAnyLegacyShopperExtras) add(ShopperTab.PROFILE)
+            if (FeatureFlags.ENABLE_PROFILE_AUTH || FeatureFlags.hasAnyLegacyShopperExtras) add(ShopperTab.PROFILE)
         }
     }
 
@@ -142,11 +149,21 @@ fun DokonTopApp(
             }
         )
     }
+
+    LaunchedEffect(visibleTabs) {
+        if (visibleTabs.isNotEmpty() && currentTab !in visibleTabs) {
+            currentTab = if (ShopperTab.PROFILE in visibleTabs) ShopperTab.PROFILE else visibleTabs.first()
+        }
+    }
+
     val overlayStack = remember { mutableStateListOf<ShopperOverlay>() }
 
-    // Dynamically adjust status bar icon brightness for dark headers (Business Cabinet & Scanner)
+    // Dynamically adjust status bar icon brightness for legacy dark headers (Legacy Business Cabinet & Scanner)
+    val isLegacyBusinessActive = FeatureFlags.hasAnyLegacyShopperExtras &&
+        FeatureFlags.ENABLE_BUSINESS_DASHBOARD &&
+        uiState.isBusinessMode
     val view = LocalView.current
-    val isDarkHeaderActive = (FeatureFlags.ENABLE_BUSINESS_DASHBOARD && uiState.isBusinessMode) ||
+    val isDarkHeaderActive = isLegacyBusinessActive ||
         (FeatureFlags.ENABLE_SCANNER && overlayStack.lastOrNull() is ShopperOverlay.Scanner)
     if (!view.isInEditMode) {
         SideEffect {
@@ -164,7 +181,7 @@ fun DokonTopApp(
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        if (FeatureFlags.ENABLE_BUSINESS_DASHBOARD && uiState.isBusinessMode) {
+        if (isLegacyBusinessActive) {
             val activeMetric = storeMetrics.firstOrNull { it.store.id == uiState.activeBusinessStoreId }
                 ?: storeMetrics.firstOrNull()
             if (activeMetric != null) {
@@ -344,6 +361,45 @@ fun DokonTopApp(
                     )
                 }
 
+                ShopperTab.BUSINESS -> {
+                    if (FeatureFlags.ENABLE_BUSINESS_DASHBOARD && isSellerSignedIn) {
+                        RealBusinessDashboardScreen(
+                            authProfile = uiState.authProfile,
+                            managedStore = uiState.managedStore,
+                            sellerStoreDeals = uiState.sellerStoreDeals,
+                            sellerStoreReservations = uiState.sellerStoreReservations,
+                            isFetchingBusinessData = uiState.isFetchingBusinessData,
+                            isLinkingStore = uiState.isLinkingStore,
+                            isSavingSellerDeal = uiState.isSavingSellerDeal,
+                            isRunningSellerAiRadar = uiState.isRunningSellerAiRadar,
+                            sellerAiRadarReport = uiState.sellerAiRadarReport,
+                            onSearchApprovedStores = { query, onResult ->
+                                viewModel.searchApprovedStoresForLinking(query, onResult)
+                            },
+                            onLinkStore = { store, ownerPhone, ownerTgChatId, onResult ->
+                                viewModel.linkManagedStore(store, ownerPhone, ownerTgChatId, onResult)
+                            },
+                            onRefreshBusinessData = { viewModel.refreshSellerBusinessData(silent = false) },
+                            onCreateDeal = { title, oldPrice, dealPrice, qty, unit, durationHours, onResult ->
+                                viewModel.createSellerRealDeal(
+                                    title = title,
+                                    originalPriceUzs = oldPrice,
+                                    dealPriceUzs = dealPrice,
+                                    quantity = qty,
+                                    unit = unit,
+                                    durationHours = durationHours,
+                                    onResult = onResult
+                                )
+                            },
+                            onDeactivateDeal = { dealId -> viewModel.deactivateSellerRealDeal(dealId) },
+                            onUpdateReservationStatus = { reservationId, status ->
+                                viewModel.updateSellerReservationStatus(reservationId, status)
+                            },
+                            onRunAiRadar = { viewModel.runSellerAiDemandRadar() }
+                        )
+                    }
+                }
+
                 ShopperTab.CART -> {
                     if (FeatureFlags.ENABLE_SMART_BASKET) {
                         val shareText = remember(uiState.cartItems, storeMetrics) {
@@ -372,7 +428,29 @@ fun DokonTopApp(
                 }
 
                 ShopperTab.PROFILE -> {
-                    if (FeatureFlags.hasAnyLegacyShopperExtras) {
+                    if (FeatureFlags.ENABLE_PROFILE_AUTH && !FeatureFlags.hasAnyLegacyShopperExtras) {
+                        RealProfileScreen(
+                            authProfile = uiState.authProfile,
+                            isAuthLoading = uiState.isAuthLoading,
+                            isUpdatingRole = uiState.isUpdatingRole,
+                            buyerReservations = uiState.buyerReservations,
+                            isFetchingBuyerReservations = uiState.isFetchingBuyerReservations,
+                            onSignIn = { email, password, onResult ->
+                                viewModel.signIn(email, password, onResult)
+                            },
+                            onSignUp = { fullName, phone, email, password, role, onResult ->
+                                viewModel.signUp(fullName, phone, email, password, role, onResult)
+                            },
+                            onSwitchRole = { role -> viewModel.switchUserRole(role) },
+                            onRefreshReservations = { viewModel.refreshBuyerReservations(silent = false) },
+                            onOpenBusinessTab = {
+                                if (ShopperTab.BUSINESS in visibleTabs) {
+                                    currentTab = ShopperTab.BUSINESS
+                                }
+                            },
+                            onSignOut = { viewModel.signOut() }
+                        )
+                    } else if (FeatureFlags.hasAnyLegacyShopperExtras) {
                         ProfileScreen(
                             uiState = uiState,
                             onRemovePriceAlert = { viewModel.removePriceAlert(it) },
@@ -395,11 +473,15 @@ fun DokonTopApp(
                 val activeRealDealsCount = remember(uiState.realDeals) {
                     uiState.realDeals.count { it.isActive && it.quantityLeft > 0 }
                 }
+                val pendingBusinessResCount = remember(uiState.sellerStoreReservations) {
+                    uiState.sellerStoreReservations.count { it.status.equals("pending", ignoreCase = true) }
+                }
                 ShopperFloatingBottomDock(
                     visibleTabs = visibleTabs,
                     currentTab = currentTab,
                     cartBadgeCount = if (FeatureFlags.ENABLE_SMART_BASKET) uiState.cartItems.count { it.isChecked } else 0,
                     dealsBadgeCount = activeRealDealsCount,
+                    businessBadgeCount = pendingBusinessResCount,
                     showScannerFab = FeatureFlags.ENABLE_SCANNER,
                     onSelectTab = { currentTab = it },
                     onOpenScanner = {
@@ -551,7 +633,7 @@ fun DokonTopApp(
         }
 
         // Global Sleek Jet Black Snackbar Banner (positioned above bottom navigation dock)
-        val isBottomDockVisible = !(FeatureFlags.ENABLE_BUSINESS_DASHBOARD && uiState.isBusinessMode) &&
+        val isBottomDockVisible = !isLegacyBusinessActive &&
             overlayStack.isEmpty() &&
             visibleTabs.isNotEmpty()
         AnimatedVisibility(
@@ -605,6 +687,7 @@ private fun ShopperFloatingBottomDock(
     currentTab: ShopperTab,
     cartBadgeCount: Int,
     dealsBadgeCount: Int,
+    businessBadgeCount: Int,
     showScannerFab: Boolean,
     onSelectTab: (ShopperTab) -> Unit,
     onOpenScanner: () -> Unit,
@@ -652,6 +735,7 @@ private fun ShopperFloatingBottomDock(
                     val badge = when (tab) {
                         ShopperTab.CART -> cartBadgeCount
                         ShopperTab.DEALS -> dealsBadgeCount
+                        ShopperTab.BUSINESS -> businessBadgeCount
                         else -> 0
                     }
                     DockTabItem(
@@ -686,6 +770,7 @@ private fun ShopperFloatingBottomDock(
                     val badge = when (tab) {
                         ShopperTab.CART -> cartBadgeCount
                         ShopperTab.DEALS -> dealsBadgeCount
+                        ShopperTab.BUSINESS -> businessBadgeCount
                         else -> 0
                     }
                     DockTabItem(

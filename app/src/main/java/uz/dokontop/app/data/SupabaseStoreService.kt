@@ -1,5 +1,6 @@
 package uz.dokontop.app.data
 
+import android.util.Log
 import com.example.BuildConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -12,6 +13,10 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 import java.security.SecureRandom
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
 import java.util.UUID
 
 data class SupabaseStoreFetchResult(
@@ -83,7 +88,11 @@ data class SupabaseStoreDto(
 
 object SupabaseStoreService {
 
+    private const val TAG = "SupabaseStoreService"
     private val secureRandom = SecureRandom()
+
+    private fun authBearer(apiKey: String): String =
+        SupabaseAuthService.currentAccessToken?.takeIf { it.isNotBlank() } ?: apiKey
 
     private fun configuredCredentials(): Pair<String, String>? {
         val baseUrl = BuildConfig.SUPABASE_URL.trim().trimEnd('/')
@@ -119,7 +128,7 @@ object SupabaseStoreService {
                 readTimeout = 10000
                 doOutput = true
                 setRequestProperty("apikey", apiKey)
-                setRequestProperty("Authorization", "Bearer $apiKey")
+                setRequestProperty("Authorization", "Bearer ${authBearer(apiKey)}")
                 setRequestProperty("Content-Type", "application/json; charset=UTF-8")
                 setRequestProperty("Accept", "application/json")
             }
@@ -195,7 +204,7 @@ object SupabaseStoreService {
                 readTimeout = 10000
                 doOutput = true
                 setRequestProperty("apikey", apiKey)
-                setRequestProperty("Authorization", "Bearer $apiKey")
+                setRequestProperty("Authorization", "Bearer ${authBearer(apiKey)}")
                 setRequestProperty("Content-Type", "application/json; charset=UTF-8")
                 setRequestProperty("Accept", "application/json")
             }
@@ -281,7 +290,7 @@ object SupabaseStoreService {
                         connectTimeout = 8000
                         readTimeout = 10000
                         setRequestProperty("apikey", apiKey)
-                        setRequestProperty("Authorization", "Bearer $apiKey")
+                        setRequestProperty("Authorization", "Bearer ${authBearer(apiKey)}")
                         setRequestProperty("Accept", "application/json")
                     }
                     val code = conn.responseCode
@@ -324,7 +333,7 @@ object SupabaseStoreService {
                 connectTimeout = 7000
                 readTimeout = 8000
                 setRequestProperty("apikey", apiKey)
-                setRequestProperty("Authorization", "Bearer $apiKey")
+                setRequestProperty("Authorization", "Bearer ${authBearer(apiKey)}")
                 setRequestProperty("Accept", "application/json")
             }
             if (conn.responseCode !in 200..299) return@withContext null
@@ -587,7 +596,7 @@ object SupabaseStoreService {
                 readTimeout = 10000
                 doOutput = true
                 setRequestProperty("apikey", apiKey)
-                setRequestProperty("Authorization", "Bearer $apiKey")
+                setRequestProperty("Authorization", "Bearer ${authBearer(apiKey)}")
                 setRequestProperty("Content-Type", "application/json; charset=UTF-8")
                 setRequestProperty("Accept", "application/json")
                 setRequestProperty("Prefer", "return=representation")
@@ -660,7 +669,7 @@ object SupabaseStoreService {
                 doOutput = true
                 setFixedLengthStreamingMode(jpegBytes.size)
                 setRequestProperty("apikey", apiKey)
-                setRequestProperty("Authorization", "Bearer $apiKey")
+                setRequestProperty("Authorization", "Bearer ${authBearer(apiKey)}")
                 setRequestProperty("Content-Type", "image/jpeg")
             }
 
@@ -705,7 +714,7 @@ object SupabaseStoreService {
                     readTimeout = 10000
                     doOutput = true
                     setRequestProperty("apikey", apiKey)
-                    setRequestProperty("Authorization", "Bearer $apiKey")
+                    setRequestProperty("Authorization", "Bearer ${authBearer(apiKey)}")
                     setRequestProperty("Content-Type", "application/json; charset=UTF-8")
                     setRequestProperty("Accept", "application/json")
                     if (preferRepresentation) {
@@ -751,7 +760,7 @@ object SupabaseStoreService {
                 readTimeout = 8000
                 doOutput = true
                 setRequestProperty("apikey", apiKey)
-                setRequestProperty("Authorization", "Bearer $apiKey")
+                setRequestProperty("Authorization", "Bearer ${authBearer(apiKey)}")
                 setRequestProperty("Content-Type", "application/json; charset=UTF-8")
                 setRequestProperty("Prefer", "return=minimal")
             }
@@ -768,9 +777,460 @@ object SupabaseStoreService {
         }
     }
 
+    // ---------- PHASE 2: SELLER LINKING, DEAL MANAGEMENT, RESERVATIONS & AI SIGNALS ----------
+
+    suspend fun searchApprovedStores(query: String = "", limit: Int = 30): List<Store> =
+        withContext(Dispatchers.IO) {
+            val (baseUrl, apiKey) = configuredCredentials() ?: return@withContext emptyList()
+            val clean = query.trim()
+            val nameFilter = if (clean.isNotBlank()) {
+                "&name=ilike.*${URLEncoder.encode(clean, "UTF-8")}*"
+            } else {
+                ""
+            }
+            val endpoint = "$baseUrl/rest/v1/stores?status=eq.approved$nameFilter&order=name.asc&limit=$limit"
+            var conn: HttpURLConnection? = null
+            try {
+                conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 8000
+                    readTimeout = 10000
+                    setRequestProperty("apikey", apiKey)
+                    setRequestProperty("Authorization", "Bearer ${authBearer(apiKey)}")
+                    setRequestProperty("Accept", "application/json")
+                }
+                if (conn.responseCode !in 200..299) {
+                    Log.w(TAG, "searchApprovedStores HTTP ${conn.responseCode}")
+                    return@withContext emptyList()
+                }
+                val body = BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8)).use { it.readText() }
+                parseStores(body, "")
+            } catch (e: Exception) {
+                Log.e(TAG, "searchApprovedStores failed", e)
+                emptyList()
+            } finally {
+                conn?.disconnect()
+            }
+        }
+
+    suspend fun fetchStoreById(storeId: String): Store? = withContext(Dispatchers.IO) {
+        val (baseUrl, apiKey) = configuredCredentials() ?: return@withContext null
+        val encodedId = URLEncoder.encode(storeId.trim(), "UTF-8")
+        var conn: HttpURLConnection? = null
+        try {
+            conn = (URL("$baseUrl/rest/v1/stores?id=eq.$encodedId&limit=1").openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 8000
+                readTimeout = 10000
+                setRequestProperty("apikey", apiKey)
+                setRequestProperty("Authorization", "Bearer ${authBearer(apiKey)}")
+                setRequestProperty("Accept", "application/json")
+            }
+            if (conn.responseCode !in 200..299) return@withContext null
+            val body = BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8)).use { it.readText() }
+            parseStores(body, "").firstOrNull()
+        } catch (e: Exception) {
+            Log.e(TAG, "fetchStoreById failed", e)
+            null
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
+    suspend fun linkStoreToOwner(
+        storeId: String,
+        ownerUserId: String,
+        ownerPhone: String,
+        ownerTelegramChatId: String?
+    ): Pair<Boolean, String?> = withContext(Dispatchers.IO) {
+        val (baseUrl, apiKey) = configuredCredentials()
+            ?: return@withContext false to "Server sozlamalari topilmadi."
+        val cleanPhone = ownerPhone.trim()
+        if (cleanPhone.filter { it.isDigit() }.length < 7) {
+            return@withContext false to "To'g'ri aloqa telefon raqamini kiriting."
+        }
+        val cleanTg = ownerTelegramChatId?.trim()?.takeIf { it.isNotBlank() }
+        val encodedId = URLEncoder.encode(storeId.trim(), "UTF-8")
+
+        val fullPayload = JSONObject().apply {
+            put("owner_user_id", ownerUserId)
+            put("owner_phone", cleanPhone)
+            if (cleanTg != null) put("owner_telegram_chat_id", cleanTg)
+            put("is_partner", true)
+            put("is_owner_verified", true)
+        }
+        val compactPayload = JSONObject().apply {
+            put("owner_user_id", ownerUserId)
+            put("owner_phone", cleanPhone)
+            if (cleanTg != null) put("owner_telegram_chat_id", cleanTg)
+            put("is_partner", true)
+        }
+        val minimalPayload = JSONObject().apply {
+            put("owner_phone", cleanPhone)
+            if (cleanTg != null) put("owner_telegram_chat_id", cleanTg)
+            put("is_partner", true)
+        }
+
+        val patched = patchJsonWithFallback(
+            url = "$baseUrl/rest/v1/stores?id=eq.$encodedId",
+            apiKey = apiKey,
+            payloads = listOf(fullPayload, compactPayload, minimalPayload)
+        )
+        if (!patched.first) {
+            Log.w(TAG, "linkStoreToOwner failed: ${patched.second}")
+            return@withContext false to "Do'konni bog'lashda xatolik yuz berdi. Qayta urinib ko'ring."
+        }
+        true to null
+    }
+
+    suspend fun fetchAllDealsForStore(storeId: String): SupabaseDealsFetchResult = withContext(Dispatchers.IO) {
+        val (baseUrl, apiKey) = configuredCredentials()
+            ?: return@withContext SupabaseDealsFetchResult(emptyList(), false, "Server sozlamalari topilmadi.")
+        val encodedId = URLEncoder.encode(storeId.trim(), "UTF-8")
+        var conn: HttpURLConnection? = null
+        try {
+            val endpoint = "$baseUrl/rest/v1/real_deals?store_id=eq.$encodedId&order=created_at.desc"
+            conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 8000
+                readTimeout = 10000
+                setRequestProperty("apikey", apiKey)
+                setRequestProperty("Authorization", "Bearer ${authBearer(apiKey)}")
+                setRequestProperty("Accept", "application/json")
+            }
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val body = stream?.let { s ->
+                BufferedReader(InputStreamReader(s, Charsets.UTF_8)).use { it.readText() }
+            }.orEmpty()
+            if (code !in 200..299) {
+                Log.w(TAG, "fetchAllDealsForStore HTTP $code: ${body.take(250)}")
+                return@withContext SupabaseDealsFetchResult(emptyList(), false, "Chegirmalarni yuklab bo'lmadi.")
+            }
+            SupabaseDealsFetchResult(parseRealDeals(body, includeInactive = true), true)
+        } catch (e: Exception) {
+            Log.e(TAG, "fetchAllDealsForStore error", e)
+            SupabaseDealsFetchResult(emptyList(), false, "Internet aloqasini tekshiring.")
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
+    suspend fun createRealDeal(
+        storeId: String,
+        storeName: String,
+        title: String,
+        originalPriceUzs: Int,
+        dealPriceUzs: Int,
+        quantityTotal: Int,
+        unit: String = "dona",
+        durationHours: Int = 24,
+        description: String = ""
+    ): Pair<RealDeal?, String?> = withContext(Dispatchers.IO) {
+        val (baseUrl, apiKey) = configuredCredentials()
+            ?: return@withContext null to "Server sozlamalari topilmadi."
+
+        val cleanTitle = title.trim()
+        if (cleanTitle.length < 2) {
+            return@withContext null to "Mahsulot nomini kiriting."
+        }
+        if (originalPriceUzs <= 0 || dealPriceUzs <= 0 || dealPriceUzs >= originalPriceUzs) {
+            return@withContext null to "Chegirma narxi eski narxdan arzon bo'lishi kerak."
+        }
+        if (quantityTotal <= 0) {
+            return@withContext null to "Mahsulot sonini kiriting."
+        }
+
+        val discountPct = (((originalPriceUzs - dealPriceUzs).toDouble() / originalPriceUzs.toDouble()) * 100.0)
+            .toInt()
+            .coerceIn(1, 95)
+
+        val isoFmt = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply {
+            timeZone = TimeZone.getTimeZone("UTC")
+        }
+        val expiresAtIso = isoFmt.format(Date(System.currentTimeMillis() + durationHours.coerceIn(1, 168) * 3600_000L))
+        val cleanUnit = unit.trim().ifBlank { "dona" }
+
+        val fullPayload = JSONObject().apply {
+            put("store_id", storeId)
+            put("title", cleanTitle)
+            if (description.isNotBlank()) put("description", description.trim())
+            put("original_price", originalPriceUzs)
+            put("deal_price", dealPriceUzs)
+            put("discount_percent", discountPct)
+            put("quantity_total", quantityTotal)
+            put("quantity_left", quantityTotal)
+            put("unit", cleanUnit)
+            put("expires_at", expiresAtIso)
+            put("is_active", true)
+        }
+        val standardPayload = JSONObject().apply {
+            put("store_id", storeId)
+            put("title", cleanTitle)
+            put("original_price", originalPriceUzs)
+            put("deal_price", dealPriceUzs)
+            put("discount_percent", discountPct)
+            put("quantity_left", quantityTotal)
+            put("unit", cleanUnit)
+            put("expires_at", expiresAtIso)
+            put("is_active", true)
+        }
+        val altPricePayload = JSONObject().apply {
+            put("store_id", storeId)
+            put("title", cleanTitle)
+            put("original_price_uzs", originalPriceUzs)
+            put("deal_price_uzs", dealPriceUzs)
+            put("quantity_left", quantityTotal)
+            put("expires_at", expiresAtIso)
+            put("is_active", true)
+        }
+
+        val res = postJsonWithFallback(
+            url = "$baseUrl/rest/v1/real_deals",
+            apiKey = apiKey,
+            payloads = listOf(fullPayload, standardPayload, altPricePayload),
+            preferRepresentation = true
+        )
+        if (!res.first) {
+            Log.w(TAG, "createRealDeal failed: ${res.second}")
+            return@withContext null to "Chegirmani saqlab bo'lmadi. Qayta urinib ko'ring."
+        }
+
+        val created = runCatching {
+            parseRealDeals(res.second.orEmpty(), includeInactive = true).firstOrNull()
+        }.getOrNull() ?: RealDeal(
+            id = "deal_${System.currentTimeMillis()}",
+            storeId = storeId,
+            storeName = storeName,
+            title = cleanTitle,
+            description = description.trim(),
+            originalPriceUzs = originalPriceUzs,
+            dealPriceUzs = dealPriceUzs,
+            discountPercent = discountPct,
+            quantityLeft = quantityTotal,
+            unit = cleanUnit,
+            expiresAt = expiresAtIso,
+            isActive = true
+        )
+
+        val enriched = if (created.storeName.isBlank()) created.copy(storeName = storeName) else created
+        enriched to null
+    }
+
+    suspend fun deactivateRealDeal(dealId: String): Pair<Boolean, String?> = withContext(Dispatchers.IO) {
+        val (baseUrl, apiKey) = configuredCredentials()
+            ?: return@withContext false to "Server sozlamalari topilmadi."
+        val encodedId = URLEncoder.encode(dealId.trim(), "UTF-8")
+        val patched = patchJsonWithFallback(
+            url = "$baseUrl/rest/v1/real_deals?id=eq.$encodedId",
+            apiKey = apiKey,
+            payloads = listOf(JSONObject().put("is_active", false))
+        )
+        if (!patched.first) {
+            Log.w(TAG, "deactivateRealDeal failed: ${patched.second}")
+            return@withContext false to "Chegirmani to'xtatib bo'lmadi."
+        }
+        true to null
+    }
+
+    suspend fun fetchReservationsByBuyerPhone(buyerPhone: String): List<RealDealReservation> =
+        withContext(Dispatchers.IO) {
+            val (baseUrl, apiKey) = configuredCredentials() ?: return@withContext emptyList()
+            val cleanPhone = buyerPhone.trim()
+            if (cleanPhone.length < 7) return@withContext emptyList()
+            val encodedPhone = URLEncoder.encode(cleanPhone, "UTF-8")
+
+            val endpoints = listOf(
+                "$baseUrl/rest/v1/deal_reservations?buyer_phone=eq.$encodedPhone&select=*,real_deals(title),stores(name)&order=created_at.desc&limit=50",
+                "$baseUrl/rest/v1/deal_reservations?buyer_phone=eq.$encodedPhone&select=*&order=created_at.desc&limit=50"
+            )
+            fetchReservationsFromEndpoints(endpoints, apiKey)
+        }
+
+    suspend fun fetchReservationsByStore(storeId: String): List<RealDealReservation> =
+        withContext(Dispatchers.IO) {
+            val (baseUrl, apiKey) = configuredCredentials() ?: return@withContext emptyList()
+            val encodedId = URLEncoder.encode(storeId.trim(), "UTF-8")
+            val endpoints = listOf(
+                "$baseUrl/rest/v1/deal_reservations?store_id=eq.$encodedId&select=*,real_deals(title),stores(name)&order=created_at.desc&limit=100",
+                "$baseUrl/rest/v1/deal_reservations?store_id=eq.$encodedId&select=*&order=created_at.desc&limit=100"
+            )
+            fetchReservationsFromEndpoints(endpoints, apiKey)
+        }
+
+    suspend fun updateReservationStatus(
+        reservationId: String,
+        newStatus: String
+    ): Pair<Boolean, String?> = withContext(Dispatchers.IO) {
+        val (baseUrl, apiKey) = configuredCredentials()
+            ?: return@withContext false to "Server sozlamalari topilmadi."
+        val safeStatus = when (newStatus.lowercase()) {
+            "completed" -> "completed"
+            "cancelled" -> "cancelled"
+            else -> "pending"
+        }
+        val encodedId = URLEncoder.encode(reservationId.trim(), "UTF-8")
+        val patched = patchJsonWithFallback(
+            url = "$baseUrl/rest/v1/deal_reservations?id=eq.$encodedId",
+            apiKey = apiKey,
+            payloads = listOf(JSONObject().put("status", safeStatus))
+        )
+        if (!patched.first) {
+            Log.w(TAG, "updateReservationStatus failed: ${patched.second}")
+            return@withContext false to "Bandlov holatini yangilab bo'lmadi."
+        }
+        true to null
+    }
+
+    suspend fun fetchRecentAiSearchSignals(limit: Int = 35): List<AiSearchSignalRecord> =
+        withContext(Dispatchers.IO) {
+            val (baseUrl, apiKey) = configuredCredentials() ?: return@withContext emptyList()
+            var conn: HttpURLConnection? = null
+            try {
+                val endpoint = "$baseUrl/rest/v1/ai_search_signals?select=*&order=created_at.desc&limit=$limit"
+                conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 8000
+                    readTimeout = 10000
+                    setRequestProperty("apikey", apiKey)
+                    setRequestProperty("Authorization", "Bearer ${authBearer(apiKey)}")
+                    setRequestProperty("Accept", "application/json")
+                }
+                if (conn.responseCode !in 200..299) {
+                    Log.w(TAG, "fetchRecentAiSearchSignals HTTP ${conn.responseCode}")
+                    return@withContext emptyList()
+                }
+                val body = BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8)).use { it.readText() }
+                val arr = JSONArray(body)
+                val records = mutableListOf<AiSearchSignalRecord>()
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val query = obj.optCleanString("query_text") ?: obj.optCleanString("query") ?: continue
+                    records.add(
+                        AiSearchSignalRecord(
+                            id = obj.optCleanString("id") ?: "sig_$i",
+                            queryText = query,
+                            areaLabel = obj.optCleanString("area_label").orEmpty(),
+                            matchedCount = obj.optInt("matched_count", 0),
+                            createdAt = obj.optCleanString("created_at")
+                        )
+                    )
+                }
+                records
+            } catch (e: Exception) {
+                Log.e(TAG, "fetchRecentAiSearchSignals error", e)
+                emptyList()
+            } finally {
+                conn?.disconnect()
+            }
+        }
+
+    private fun fetchReservationsFromEndpoints(
+        endpoints: List<String>,
+        apiKey: String
+    ): List<RealDealReservation> {
+        for (endpoint in endpoints) {
+            var conn: HttpURLConnection? = null
+            try {
+                conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 8000
+                    readTimeout = 10000
+                    setRequestProperty("apikey", apiKey)
+                    setRequestProperty("Authorization", "Bearer ${authBearer(apiKey)}")
+                    setRequestProperty("Accept", "application/json")
+                }
+                if (conn.responseCode !in 200..299) continue
+                val body = BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8)).use { it.readText() }
+                return parseDealReservations(body)
+            } catch (e: Exception) {
+                Log.w(TAG, "fetchReservationsFromEndpoints failed: ${e.message}")
+            } finally {
+                conn?.disconnect()
+            }
+        }
+        return emptyList()
+    }
+
+    private fun patchJsonWithFallback(
+        url: String,
+        apiKey: String,
+        payloads: List<JSONObject>
+    ): Pair<Boolean, String?> {
+        var lastError: String? = null
+        for (payload in payloads) {
+            var conn: HttpURLConnection? = null
+            try {
+                conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "PATCH"
+                    connectTimeout = 8000
+                    readTimeout = 10000
+                    doOutput = true
+                    setRequestProperty("apikey", apiKey)
+                    setRequestProperty("Authorization", "Bearer ${authBearer(apiKey)}")
+                    setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                    setRequestProperty("Accept", "application/json")
+                    setRequestProperty("Prefer", "return=minimal")
+                }
+                OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { writer ->
+                    writer.write(payload.toString())
+                    writer.flush()
+                }
+                val code = conn.responseCode
+                val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+                val body = stream?.let { s ->
+                    BufferedReader(InputStreamReader(s, Charsets.UTF_8)).use { it.readText() }
+                }.orEmpty()
+                if (code in 200..299) {
+                    return true to body
+                }
+                lastError = "HTTP $code: $body"
+            } catch (e: Exception) {
+                lastError = e.message ?: "Tarmoq xatosi"
+            } finally {
+                conn?.disconnect()
+            }
+        }
+        return false to lastError
+    }
+
+    private fun parseDealReservations(jsonBody: String): List<RealDealReservation> {
+        val arr = runCatching { JSONArray(jsonBody) }.getOrNull() ?: return emptyList()
+        val list = mutableListOf<RealDealReservation>()
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            val id = obj.optCleanString("id") ?: "res_$i"
+            val code = obj.optCleanString("reservation_code") ?: continue
+            val joinedDeal = obj.optJSONObject("real_deals")
+            val joinedStore = obj.optJSONObject("stores")
+            val dealTitle = joinedDeal?.optCleanString("title")
+                ?: obj.optCleanString("deal_title")
+                ?: "Chegirma mahsuloti"
+            val storeName = joinedStore?.optCleanString("name")
+                ?: obj.optCleanString("store_name")
+                ?: ""
+            list.add(
+                RealDealReservation(
+                    id = id,
+                    reservationCode = code,
+                    dealId = obj.optCleanString("deal_id").orEmpty(),
+                    storeId = obj.optCleanString("store_id").orEmpty(),
+                    storeName = storeName,
+                    dealTitle = dealTitle,
+                    buyerPhone = obj.optCleanString("buyer_phone").orEmpty(),
+                    quantity = obj.optInt("quantity", 1).coerceAtLeast(1),
+                    totalPriceUzs = obj.optFlexibleInt("total_price", "total_price_uzs"),
+                    savedAmountUzs = obj.optFlexibleInt("saved_amount", "saved_amount_uzs"),
+                    status = obj.optCleanString("status")?.lowercase() ?: "pending"
+                )
+            )
+        }
+        return list
+    }
+
     // ---------- JSON PARSING ----------
 
-    private fun parseRealDeals(jsonBody: String): List<RealDeal> {
+    private fun parseRealDeals(jsonBody: String, includeInactive: Boolean = false): List<RealDeal> {
         val array = JSONArray(jsonBody)
         val result = mutableListOf<RealDeal>()
         for (i in 0 until array.length()) {
@@ -787,7 +1247,7 @@ object SupabaseStoreService {
                 true
             }
             val quantityLeft = obj.optInt("quantity_left", 0)
-            if (!isActive || quantityLeft <= 0) continue
+            if (!includeInactive && (!isActive || quantityLeft <= 0)) continue
 
             val origPrice = obj.optFlexibleInt("original_price", "original_price_uzs", "old_price")
             val dealPrice = obj.optFlexibleInt("deal_price", "discount_price", "deal_price_uzs", "price")
