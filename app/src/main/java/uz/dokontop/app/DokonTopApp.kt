@@ -24,10 +24,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.LocalOffer
 import androidx.compose.material.icons.outlined.Map
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.ShoppingCart
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.LocalOffer
 import androidx.compose.material.icons.rounded.Map
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.ShoppingCart
@@ -68,6 +70,7 @@ import uz.dokontop.app.ui.screens.BusinessCabinetScreen
 import uz.dokontop.app.ui.screens.HomeScreen
 import uz.dokontop.app.ui.screens.ProductDetailScreen
 import uz.dokontop.app.ui.screens.ProfileScreen
+import uz.dokontop.app.ui.screens.RealDealsScreen
 import uz.dokontop.app.ui.screens.ScannerScreen
 import uz.dokontop.app.ui.screens.SmartCartScreen
 import uz.dokontop.app.ui.screens.SmartMapScreen
@@ -82,6 +85,7 @@ enum class ShopperTab(
 ) {
     HOME("Asosiy", Icons.Rounded.Home, Icons.Outlined.Home),
     MAP("Xarita", Icons.Rounded.Map, Icons.Outlined.Map),
+    DEALS("Chegirmalar", Icons.Rounded.LocalOffer, Icons.Outlined.LocalOffer),
     CART("Savat", Icons.Rounded.ShoppingCart, Icons.Outlined.ShoppingCart),
     PROFILE("Profil", Icons.Rounded.Person, Icons.Outlined.Person)
 }
@@ -108,7 +112,9 @@ fun DokonTopApp(
         uiState.cartItems,
         uiState.products,
         uiState.userLat,
-        uiState.userLng
+        uiState.userLng,
+        uiState.searchCenterLat,
+        uiState.searchCenterLng
     ) {
         viewModel.computeStoreMetrics(uiState)
     }
@@ -117,12 +123,31 @@ fun DokonTopApp(
         viewModel.getAreaCleanShelfPercent(uiState)
     }
 
-    var currentTab by remember { mutableStateOf(ShopperTab.HOME) }
+    val visibleTabs = remember {
+        buildList {
+            if (FeatureFlags.hasAnyLegacyShopperExtras) add(ShopperTab.HOME)
+            if (FeatureFlags.ENABLE_REAL_AI_MAP) add(ShopperTab.MAP)
+            if (FeatureFlags.ENABLE_REAL_DEALS) add(ShopperTab.DEALS)
+            if (FeatureFlags.ENABLE_SMART_BASKET) add(ShopperTab.CART)
+            if (FeatureFlags.hasAnyLegacyShopperExtras) add(ShopperTab.PROFILE)
+        }
+    }
+
+    var currentTab by remember {
+        mutableStateOf(
+            when {
+                FeatureFlags.ENABLE_REAL_AI_MAP && !FeatureFlags.hasAnyLegacyShopperExtras -> ShopperTab.MAP
+                visibleTabs.isNotEmpty() -> visibleTabs.first()
+                else -> ShopperTab.MAP
+            }
+        )
+    }
     val overlayStack = remember { mutableStateListOf<ShopperOverlay>() }
 
     // Dynamically adjust status bar icon brightness for dark headers (Business Cabinet & Scanner)
     val view = LocalView.current
-    val isDarkHeaderActive = uiState.isBusinessMode || overlayStack.lastOrNull() is ShopperOverlay.Scanner
+    val isDarkHeaderActive = (FeatureFlags.ENABLE_BUSINESS_DASHBOARD && uiState.isBusinessMode) ||
+        (FeatureFlags.ENABLE_SCANNER && overlayStack.lastOrNull() is ShopperOverlay.Scanner)
     if (!view.isInEditMode) {
         SideEffect {
             val window = (view.context as? Activity)?.window ?: return@SideEffect
@@ -139,7 +164,7 @@ fun DokonTopApp(
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        if (uiState.isBusinessMode) {
+        if (FeatureFlags.ENABLE_BUSINESS_DASHBOARD && uiState.isBusinessMode) {
             val activeMetric = storeMetrics.firstOrNull { it.store.id == uiState.activeBusinessStoreId }
                 ?: storeMetrics.firstOrNull()
             if (activeMetric != null) {
@@ -266,19 +291,25 @@ fun DokonTopApp(
                             overlayStack.add(ShopperOverlay.StoreProfile(storeId))
                         },
                         onReportStoreIssue = { storeId ->
-                            overlayStack.add(
-                                ShopperOverlay.Scanner(
-                                    initialMode = ScannerMode.EXPIRED,
-                                    preselectedStoreId = storeId
+                            if (FeatureFlags.ENABLE_SCANNER || FeatureFlags.ENABLE_COMPLAINTS) {
+                                overlayStack.add(
+                                    ShopperOverlay.Scanner(
+                                        initialMode = ScannerMode.EXPIRED,
+                                        preselectedStoreId = storeId
+                                    )
                                 )
-                            )
+                            }
                         },
-                        onLocationDetected = { lat, lng, isLive ->
-                            viewModel.updateUserLocation(lat, lng, isLive)
+                        onLocationDetected = { lat, lng, isLive, forceRecenter ->
+                            viewModel.updateUserLocation(lat, lng, isLive, forceRecenter)
                         },
                         onRefreshNearbyStores = { lat, lng ->
                             viewModel.refreshNearbyStores(lat, lng, silent = false)
                         },
+                        onSelectSearchCenter = { lat, lng, label ->
+                            viewModel.selectCustomSearchCenter(lat, lng, label)
+                        },
+                        onShowNotice = { msg -> viewModel.showNotice(msg) },
                         onSubmitNewStore = { name, typeCode, lat, lng, address, landmark, photoBytes, onProgressStage, onResult ->
                             viewModel.submitNewStore(
                                 name = name,
@@ -291,56 +322,90 @@ fun DokonTopApp(
                                 onProgressStage = onProgressStage,
                                 onResult = onResult
                             )
+                        },
+                        onAiSearch = { query -> viewModel.runAiMapSearch(query) },
+                        onClearAiSearch = { viewModel.clearAiSearchResult() }
+                    )
+                }
+
+                ShopperTab.DEALS -> {
+                    RealDealsScreen(
+                        realDeals = uiState.realDeals,
+                        reservations = uiState.realDealReservations,
+                        storeMetrics = storeMetrics,
+                        isLoading = uiState.isFetchingRealDeals,
+                        onRefresh = { viewModel.refreshRealDeals(silent = false) },
+                        onOpenStore = { storeId ->
+                            overlayStack.add(ShopperOverlay.StoreProfile(storeId))
+                        },
+                        onReserveDeal = { deal, buyerPhone, quantity, onResult ->
+                            viewModel.reserveRealDeal(deal, buyerPhone, quantity, onResult)
                         }
                     )
                 }
 
                 ShopperTab.CART -> {
-                    val shareText = remember(uiState.cartItems, storeMetrics) {
-                        viewModel.buildShareableCartText()
-                    }
-                    SmartCartScreen(
-                        uiState = uiState,
-                        storeMetrics = storeMetrics,
-                        shareableCartText = shareText,
-                        onToggleChecked = { viewModel.toggleCartItemChecked(it) },
-                        onUpdateQuantity = { id, delta -> viewModel.updateCartQuantity(id, delta) },
-                        onAddToCart = { viewModel.addToCart(it) },
-                        onToggleFavorite = { viewModel.toggleFavoriteProduct(it) },
-                        onAddFamilyMember = { name, role -> viewModel.addFamilyMember(name, role) },
-                        onRemoveFamilyMember = { viewModel.removeFamilyMember(it) },
-                        onShowOnMapWithCart = {
-                            viewModel.setMapFilter(MapFilter.MENING_SAVATIM)
-                            val cheapest = storeMetrics.minByOrNull { it.cartTotalUzs }
-                            if (cheapest != null) {
-                                viewModel.selectMapStore(cheapest.store.id)
-                            }
-                            currentTab = ShopperTab.MAP
+                    if (FeatureFlags.ENABLE_SMART_BASKET) {
+                        val shareText = remember(uiState.cartItems, storeMetrics) {
+                            viewModel.buildShareableCartText()
                         }
-                    )
+                        SmartCartScreen(
+                            uiState = uiState,
+                            storeMetrics = storeMetrics,
+                            shareableCartText = shareText,
+                            onToggleChecked = { viewModel.toggleCartItemChecked(it) },
+                            onUpdateQuantity = { id, delta -> viewModel.updateCartQuantity(id, delta) },
+                            onAddToCart = { viewModel.addToCart(it) },
+                            onToggleFavorite = { viewModel.toggleFavoriteProduct(it) },
+                            onAddFamilyMember = { name, role -> viewModel.addFamilyMember(name, role) },
+                            onRemoveFamilyMember = { viewModel.removeFamilyMember(it) },
+                            onShowOnMapWithCart = {
+                                viewModel.setMapFilter(MapFilter.MENING_SAVATIM)
+                                val cheapest = storeMetrics.minByOrNull { it.cartTotalUzs }
+                                if (cheapest != null) {
+                                    viewModel.selectMapStore(cheapest.store.id)
+                                }
+                                currentTab = ShopperTab.MAP
+                            }
+                        )
+                    }
                 }
 
                 ShopperTab.PROFILE -> {
-                    ProfileScreen(
-                        uiState = uiState,
-                        onRemovePriceAlert = { viewModel.removePriceAlert(it) },
-                        onOpenCartOilam = { currentTab = ShopperTab.CART },
-                        onOpenBusinessCabinet = { viewModel.setBusinessMode(true) },
-                        onUpdateHealthPreferences = { viewModel.updateHealthPreferences(it) },
-                        onConfirmNasiya = { viewModel.confirmNasiyaByShopper(it) },
-                        onDisputeNasiya = { id, reason -> viewModel.disputeNasiyaByShopper(id, reason) }
-                    )
+                    if (FeatureFlags.hasAnyLegacyShopperExtras) {
+                        ProfileScreen(
+                            uiState = uiState,
+                            onRemovePriceAlert = { viewModel.removePriceAlert(it) },
+                            onOpenCartOilam = {
+                                if (FeatureFlags.ENABLE_SMART_BASKET) currentTab = ShopperTab.CART
+                            },
+                            onOpenBusinessCabinet = {
+                                if (FeatureFlags.ENABLE_BUSINESS_DASHBOARD) viewModel.setBusinessMode(true)
+                            },
+                            onUpdateHealthPreferences = { viewModel.updateHealthPreferences(it) },
+                            onConfirmNasiya = { viewModel.confirmNasiyaByShopper(it) },
+                            onDisputeNasiya = { id, reason -> viewModel.disputeNasiyaByShopper(id, reason) }
+                        )
+                    }
                 }
             }
 
-            // Floating White Rounded-Pill Bottom Dock + Solid Soft-Faded Backdrop + Clean Scanner FAB
-            if (overlayStack.isEmpty()) {
+            // Floating White Rounded-Pill Bottom Dock (strictly driven by FeatureFlags)
+            if (overlayStack.isEmpty() && visibleTabs.isNotEmpty()) {
+                val activeRealDealsCount = remember(uiState.realDeals) {
+                    uiState.realDeals.count { it.isActive && it.quantityLeft > 0 }
+                }
                 ShopperFloatingBottomDock(
+                    visibleTabs = visibleTabs,
                     currentTab = currentTab,
-                    cartBadgeCount = uiState.cartItems.count { it.isChecked },
+                    cartBadgeCount = if (FeatureFlags.ENABLE_SMART_BASKET) uiState.cartItems.count { it.isChecked } else 0,
+                    dealsBadgeCount = activeRealDealsCount,
+                    showScannerFab = FeatureFlags.ENABLE_SCANNER,
                     onSelectTab = { currentTab = it },
                     onOpenScanner = {
-                        overlayStack.add(ShopperOverlay.Scanner(initialMode = ScannerMode.EXPIRED))
+                        if (FeatureFlags.ENABLE_SCANNER) {
+                            overlayStack.add(ShopperOverlay.Scanner(initialMode = ScannerMode.EXPIRED))
+                        }
                     },
                     modifier = Modifier.align(Alignment.BottomCenter)
                 )
@@ -349,121 +414,158 @@ fun DokonTopApp(
             // Full-Screen Overlays (with native BackHandler inside each screen)
             when (val topOverlay = overlayStack.lastOrNull()) {
                 is ShopperOverlay.ProductDetail -> {
-                    val product = uiState.products.firstOrNull { it.id == topOverlay.productId }
-                    if (product != null) {
-                        ProductDetailScreen(
-                            product = product,
-                            storeMetrics = storeMetrics,
-                            isFavorite = product.id in uiState.favoriteProductIds,
-                            isWatched = product.id in uiState.watchedProductIds,
-                            healthPreferences = uiState.healthPreferences,
-                            activePriceAlert = uiState.priceAlerts.firstOrNull { it.productId == product.id },
-                            onBack = { overlayStack.removeAt(overlayStack.lastIndex) },
-                            onToggleFavorite = { viewModel.toggleFavoriteProduct(product.id) },
-                            onToggleWatch = { viewModel.toggleWatchProduct(product.id) },
-                            onAddToCart = { viewModel.addToCart(product.id) },
-                            onSavePriceAlert = { target -> viewModel.upsertPriceAlert(product.id, target) },
-                            onRemovePriceAlert = { viewModel.removePriceAlert(product.id) },
-                            onOpenStore = { storeId ->
-                                overlayStack.add(ShopperOverlay.StoreProfile(storeId))
-                            },
-                            onLaunchReport = {
-                                overlayStack.add(ShopperOverlay.Scanner(initialMode = ScannerMode.OVERPRICED))
-                            }
-                        )
+                    if (FeatureFlags.ENABLE_SMART_BASKET) {
+                        val product = uiState.products.firstOrNull { it.id == topOverlay.productId }
+                        if (product != null) {
+                            ProductDetailScreen(
+                                product = product,
+                                storeMetrics = storeMetrics,
+                                isFavorite = product.id in uiState.favoriteProductIds,
+                                isWatched = product.id in uiState.watchedProductIds,
+                                healthPreferences = uiState.healthPreferences,
+                                activePriceAlert = uiState.priceAlerts.firstOrNull { it.productId == product.id },
+                                onBack = { overlayStack.removeAt(overlayStack.lastIndex) },
+                                onToggleFavorite = { viewModel.toggleFavoriteProduct(product.id) },
+                                onToggleWatch = { viewModel.toggleWatchProduct(product.id) },
+                                onAddToCart = { viewModel.addToCart(product.id) },
+                                onSavePriceAlert = { target -> viewModel.upsertPriceAlert(product.id, target) },
+                                onRemovePriceAlert = { viewModel.removePriceAlert(product.id) },
+                                onOpenStore = { storeId ->
+                                    overlayStack.add(ShopperOverlay.StoreProfile(storeId))
+                                },
+                                onLaunchReport = {
+                                    if (FeatureFlags.ENABLE_SCANNER) {
+                                        overlayStack.add(ShopperOverlay.Scanner(initialMode = ScannerMode.OVERPRICED))
+                                    }
+                                }
+                            )
+                        }
                     }
                 }
 
                 is ShopperOverlay.StoreProfile -> {
                     val metric = storeMetrics.firstOrNull { it.store.id == topOverlay.storeId }
                     if (metric != null) {
+                        LaunchedEffect(metric.store.id) {
+                            if (FeatureFlags.ENABLE_REAL_DEALS) {
+                                viewModel.refreshRealDeals(storeId = metric.store.id, silent = true)
+                            }
+                        }
                         StoreProfileScreen(
                             metric = metric,
-                            storeAlerts = uiState.alerts.filter { it.storeId == metric.store.id },
-                            promotions = uiState.promotions.filter { it.storeId == metric.store.id && it.isActive },
-                            expiryDeals = uiState.expiryDeals.filter {
-                                it.storeId == metric.store.id && it.isActive && it.remainingQty > 0
-                            },
-                            products = uiState.products,
+                            storeAlerts = if (FeatureFlags.ENABLE_COMPLAINTS) {
+                                uiState.alerts.filter { it.storeId == metric.store.id }
+                            } else emptyList(),
+                            promotions = if (FeatureFlags.hasAnyLegacyShopperExtras) {
+                                uiState.promotions.filter { it.storeId == metric.store.id && it.isActive }
+                            } else emptyList(),
+                            expiryDeals = if (FeatureFlags.hasAnyLegacyShopperExtras) {
+                                uiState.expiryDeals.filter {
+                                    it.storeId == metric.store.id && it.isActive && it.remainingQty > 0
+                                }
+                            } else emptyList(),
+                            products = if (FeatureFlags.ENABLE_SMART_BASKET) uiState.products else emptyList(),
                             onBack = { overlayStack.removeAt(overlayStack.lastIndex) },
                             onRateStore = { isGood, price ->
                                 viewModel.submitStoreRating(metric.store.id, isGood, price, isQrVerified = false)
                             },
                             onReportIssue = {
-                                overlayStack.add(
-                                    ShopperOverlay.Scanner(
-                                        initialMode = ScannerMode.EXPIRED,
-                                        preselectedStoreId = metric.store.id
+                                if (FeatureFlags.ENABLE_SCANNER) {
+                                    overlayStack.add(
+                                        ShopperOverlay.Scanner(
+                                            initialMode = ScannerMode.EXPIRED,
+                                            preselectedStoreId = metric.store.id
+                                        )
                                     )
-                                )
+                                }
                             },
                             onOpenProduct = { productId ->
-                                overlayStack.add(ShopperOverlay.ProductDetail(productId))
+                                if (FeatureFlags.ENABLE_SMART_BASKET) {
+                                    overlayStack.add(ShopperOverlay.ProductDetail(productId))
+                                }
                             },
                             onReserveExpiryDeal = { dealId, quantity ->
                                 viewModel.reserveExpiryDeal(dealId, quantity)
                             },
                             onReportNoReceipt = { note ->
                                 viewModel.reportNoReceipt(metric.store.id, note)
+                            },
+                            realDeals = uiState.realDeals.filter {
+                                it.storeId == metric.store.id && it.isActive && it.quantityLeft > 0
+                            },
+                            onReserveRealDeal = { deal, buyerPhone, quantity, onResult ->
+                                viewModel.reserveRealDeal(deal, buyerPhone, quantity, onResult)
                             }
                         )
                     }
                 }
 
                 is ShopperOverlay.Trends -> {
-                    MarketTrendsScreen(
-                        district = uiState.selectedDistrict,
-                        cleanShelfPercent = cleanShelfPercent,
-                        storeMetrics = storeMetrics,
-                        onBack = { overlayStack.removeAt(overlayStack.lastIndex) },
-                        onOpenStore = { storeId ->
-                            overlayStack.add(ShopperOverlay.StoreProfile(storeId))
-                        }
-                    )
+                    if (FeatureFlags.hasAnyLegacyShopperExtras) {
+                        MarketTrendsScreen(
+                            district = uiState.selectedDistrict,
+                            cleanShelfPercent = cleanShelfPercent,
+                            storeMetrics = storeMetrics,
+                            onBack = { overlayStack.removeAt(overlayStack.lastIndex) },
+                            onOpenStore = { storeId ->
+                                overlayStack.add(ShopperOverlay.StoreProfile(storeId))
+                            }
+                        )
+                    }
                 }
 
                 is ShopperOverlay.Scanner -> {
-                    ScannerScreen(
-                        initialMode = topOverlay.initialMode,
-                        preselectedStoreId = topOverlay.preselectedStoreId,
-                        storeMetrics = storeMetrics,
-                        products = uiState.products,
-                        healthPreferences = uiState.healthPreferences,
-                        onClose = { overlayStack.removeAt(overlayStack.lastIndex) },
-                        onSubmitReport = { storeId, productName, visual, alertType, note, photoPath ->
-                            viewModel.submitQualityReport(storeId, productName, visual, alertType, note, photoPath)
-                        },
-                        onLogSoliqReceipt = { storeId, total, saved ->
-                            viewModel.logSoliqQrReceipt(storeId, total, saved)
-                        },
-                        onLogDetailedReceipt = { storeId, fiscalId, items, saved ->
-                            viewModel.logDetailedSoliqReceipt(storeId, fiscalId, items, saved)
-                        },
-                        onSilentRateStore = { storeId, isGood ->
-                            viewModel.submitStoreRating(storeId, isGood, PricePerception.ORTACHA, isQrVerified = true)
-                        },
-                        onReportNoReceipt = { storeId, note ->
-                            viewModel.reportNoReceipt(storeId, note)
-                        },
-                        onOpenProduct = { productId ->
-                            overlayStack.removeAt(overlayStack.lastIndex)
-                            overlayStack.add(ShopperOverlay.ProductDetail(productId))
-                        }
-                    )
+                    if (FeatureFlags.ENABLE_SCANNER) {
+                        ScannerScreen(
+                            initialMode = topOverlay.initialMode,
+                            preselectedStoreId = topOverlay.preselectedStoreId,
+                            storeMetrics = storeMetrics,
+                            products = uiState.products,
+                            healthPreferences = uiState.healthPreferences,
+                            onClose = { overlayStack.removeAt(overlayStack.lastIndex) },
+                            onSubmitReport = { storeId, productName, visual, alertType, note, photoPath ->
+                                viewModel.submitQualityReport(storeId, productName, visual, alertType, note, photoPath)
+                            },
+                            onLogSoliqReceipt = { storeId, total, saved ->
+                                viewModel.logSoliqQrReceipt(storeId, total, saved)
+                            },
+                            onLogDetailedReceipt = { storeId, fiscalId, items, saved ->
+                                viewModel.logDetailedSoliqReceipt(storeId, fiscalId, items, saved)
+                            },
+                            onSilentRateStore = { storeId, isGood ->
+                                viewModel.submitStoreRating(storeId, isGood, PricePerception.ORTACHA, isQrVerified = true)
+                            },
+                            onReportNoReceipt = { storeId, note ->
+                                viewModel.reportNoReceipt(storeId, note)
+                            },
+                            onOpenProduct = { productId ->
+                                overlayStack.removeAt(overlayStack.lastIndex)
+                                overlayStack.add(ShopperOverlay.ProductDetail(productId))
+                            }
+                        )
+                    }
                 }
 
                 null -> Unit
             }
         }
 
-        // Global Sleek Jet Black Snackbar Banner
+        // Global Sleek Jet Black Snackbar Banner (positioned above bottom navigation dock)
+        val isBottomDockVisible = !(FeatureFlags.ENABLE_BUSINESS_DASHBOARD && uiState.isBusinessMode) &&
+            overlayStack.isEmpty() &&
+            visibleTabs.isNotEmpty()
         AnimatedVisibility(
             visible = uiState.snackbarMessage != null,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier
-                .align(Alignment.TopCenter)
-                .padding(top = 56.dp, start = 16.dp, end = 16.dp)
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(
+                    start = 16.dp,
+                    end = 16.dp,
+                    bottom = if (isBottomDockVisible) 92.dp else 20.dp
+                )
         ) {
             uiState.snackbarMessage?.let { message ->
                 Surface(
@@ -499,12 +601,19 @@ fun DokonTopApp(
 
 @Composable
 private fun ShopperFloatingBottomDock(
+    visibleTabs: List<ShopperTab>,
     currentTab: ShopperTab,
     cartBadgeCount: Int,
+    dealsBadgeCount: Int,
+    showScannerFab: Boolean,
     onSelectTab: (ShopperTab) -> Unit,
     onOpenScanner: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val splitIndex = visibleTabs.size / 2
+    val leftTabs = if (showScannerFab) visibleTabs.take(splitIndex) else visibleTabs
+    val rightTabs = if (showScannerFab) visibleTabs.drop(splitIndex) else emptyList()
+
     // Solid soft-faded backdrop extending down to system navigation bar so scrolled cards NEVER bleed under dock
     Box(
         modifier = modifier
@@ -520,7 +629,7 @@ private fun ShopperFloatingBottomDock(
                 )
             )
             .navigationBarsPadding()
-            .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 10.dp)
+            .padding(start = 16.dp, end = 16.dp, top = if (showScannerFab) 16.dp else 8.dp, bottom = 10.dp)
     ) {
         // Floating White Rounded-Pill Dock
         Surface(
@@ -536,81 +645,85 @@ private fun ShopperFloatingBottomDock(
             Row(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = 6.dp),
+                    .padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                DockTabItem(
-                    tab = ShopperTab.HOME,
-                    selected = currentTab == ShopperTab.HOME,
-                    badgeCount = 0,
-                    onClick = { onSelectTab(ShopperTab.HOME) },
-                    modifier = Modifier.weight(1f)
-                )
-                DockTabItem(
-                    tab = ShopperTab.MAP,
-                    selected = currentTab == ShopperTab.MAP,
-                    badgeCount = 0,
-                    onClick = { onSelectTab(ShopperTab.MAP) },
-                    modifier = Modifier.weight(1f)
-                )
-
-                // Center Spacer for Controlled Elevated Rose Scanner FAB
-                Column(
-                    modifier = Modifier
-                        .weight(1.05f)
-                        .clickable(onClick = onOpenScanner),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Bottom
-                ) {
-                    Spacer(modifier = Modifier.height(38.dp))
-                    Text(
-                        text = "Skaner",
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                        color = DokonColors.BrandRose,
-                        maxLines = 1
+                leftTabs.forEach { tab ->
+                    val badge = when (tab) {
+                        ShopperTab.CART -> cartBadgeCount
+                        ShopperTab.DEALS -> dealsBadgeCount
+                        else -> 0
+                    }
+                    DockTabItem(
+                        tab = tab,
+                        selected = currentTab == tab,
+                        badgeCount = badge,
+                        onClick = { onSelectTab(tab) },
+                        modifier = Modifier.weight(1f)
                     )
                 }
 
-                DockTabItem(
-                    tab = ShopperTab.CART,
-                    selected = currentTab == ShopperTab.CART,
-                    badgeCount = cartBadgeCount,
-                    onClick = { onSelectTab(ShopperTab.CART) },
-                    modifier = Modifier.weight(1f)
-                )
-                DockTabItem(
-                    tab = ShopperTab.PROFILE,
-                    selected = currentTab == ShopperTab.PROFILE,
-                    badgeCount = 0,
-                    onClick = { onSelectTab(ShopperTab.PROFILE) },
-                    modifier = Modifier.weight(1f)
-                )
+                if (showScannerFab) {
+                    // Center Spacer for Controlled Elevated Rose Scanner FAB
+                    Column(
+                        modifier = Modifier
+                            .weight(1.05f)
+                            .clickable(onClick = onOpenScanner),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Bottom
+                    ) {
+                        Spacer(modifier = Modifier.height(38.dp))
+                        Text(
+                            text = "Skaner",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = DokonColors.BrandRose,
+                            maxLines = 1
+                        )
+                    }
+                }
+
+                rightTabs.forEach { tab ->
+                    val badge = when (tab) {
+                        ShopperTab.CART -> cartBadgeCount
+                        ShopperTab.DEALS -> dealsBadgeCount
+                        else -> 0
+                    }
+                    DockTabItem(
+                        tab = tab,
+                        selected = currentTab == tab,
+                        badgeCount = badge,
+                        onClick = { onSelectTab(tab) },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
             }
         }
 
-        // Controlled 56.dp Central Rose (#E11D48) Scanner FAB protruding cleanly 12.dp above the bar
-        Surface(
-            onClick = onOpenScanner,
-            shape = CircleShape,
-            color = DokonColors.BrandRose,
-            border = BorderStroke(2.5.dp, DokonColors.CardSurface),
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .offset(y = (-12).dp)
-                .size(56.dp)
-                .shadow(
-                    elevation = 8.dp,
-                    shape = CircleShape,
-                    ambientColor = DokonColors.BrandRose,
-                    spotColor = DokonColors.BrandRose.copy(alpha = 0.42f)
-                )
-                .testTag("central_scanner_fab")
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                MinimalScanViewfinderIcon(
-                    tint = Color.White,
-                    modifier = Modifier.size(25.dp)
-                )
+        if (showScannerFab) {
+            // Controlled 56.dp Central Rose (#E11D48) Scanner FAB protruding cleanly 12.dp above the bar
+            Surface(
+                onClick = onOpenScanner,
+                shape = CircleShape,
+                color = DokonColors.BrandRose,
+                border = BorderStroke(2.5.dp, DokonColors.CardSurface),
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .offset(y = (-12).dp)
+                    .size(56.dp)
+                    .shadow(
+                        elevation = 8.dp,
+                        shape = CircleShape,
+                        ambientColor = DokonColors.BrandRose,
+                        spotColor = DokonColors.BrandRose.copy(alpha = 0.42f)
+                    )
+                    .testTag("central_scanner_fab")
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    MinimalScanViewfinderIcon(
+                        tint = Color.White,
+                        modifier = Modifier.size(25.dp)
+                    )
+                }
             }
         }
     }

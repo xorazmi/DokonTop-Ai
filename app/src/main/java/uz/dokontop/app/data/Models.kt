@@ -403,10 +403,13 @@ data class Store(
     val qrCodeId: String? = null,
     val osmId: String? = null,
     val status: String = "approved",
-    val isFromSupabase: Boolean = false
+    val isFromSupabase: Boolean = false,
+    val ownerPhone: String? = null,
+    val ownerTelegramChatId: String? = null,
+    val isPartner: Boolean = false
 ) {
     val fullTitle: String
-        get() = "$name · $branch"
+        get() = if (branch.isBlank()) name else "$name · $branch"
 
     val displayLat: Double
         get() = entranceLat ?: lat
@@ -559,6 +562,62 @@ data class DealReservation(
     val isCompleted: Boolean get() = status.contains("Olib ketildi", ignoreCase = true)
 }
 
+data class RealDeal(
+    val id: String,
+    val storeId: String,
+    val storeName: String = "",
+    val title: String,
+    val description: String = "",
+    val category: String = "",
+    val originalPriceUzs: Int = 0,
+    val dealPriceUzs: Int = 0,
+    val discountPercent: Int = 0,
+    val quantityLeft: Int = 0,
+    val unit: String = "dona",
+    val expiresAt: String? = null,
+    val imageUrl: String? = null,
+    val isActive: Boolean = true,
+    val createdAt: String? = null
+) {
+    val effectiveDiscountPercent: Int
+        get() = when {
+            discountPercent > 0 -> discountPercent
+            originalPriceUzs > dealPriceUzs && originalPriceUzs > 0 ->
+                (((originalPriceUzs - dealPriceUzs).toDouble() / originalPriceUzs.toDouble()) * 100.0).toInt()
+            else -> 0
+        }
+}
+
+data class RealDealReservation(
+    val id: String = "",
+    val reservationCode: String,
+    val dealId: String,
+    val storeId: String,
+    val storeName: String,
+    val dealTitle: String,
+    val buyerPhone: String,
+    val quantity: Int,
+    val totalPriceUzs: Int,
+    val savedAmountUzs: Int,
+    val status: String = "pending",
+    val notificationChannel: String? = null,
+    val createdAtEpochSec: Long = System.currentTimeMillis() / 1000L
+)
+
+data class AiStoreMatch(
+    val storeId: String,
+    val reason: String,
+    val rank: Int
+)
+
+data class AiMapSearchResult(
+    val query: String,
+    val summary: String,
+    val matches: List<AiStoreMatch>,
+    val isSuccess: Boolean,
+    val errorMessage: String? = null
+)
+
 data class StoreRoiStats(
     val savedSpoilageRevenueUzs: Int,
     val activeDealsCount: Int,
@@ -595,9 +654,13 @@ data class DokonTopUiState(
     val userName: String = "Eldor",
     val userInitials: String = "EM",
     val userPoints: Int = 1240,
-    val selectedDistrict: String = "Toshkent · Yunusobod",
-    val userLat: Double = 41.3485,
-    val userLng: Double = 69.2860,
+    val selectedDistrict: String = "Toshkent · Markaz",
+    val userLat: Double = 41.3111,
+    val userLng: Double = 69.2797,
+    val searchCenterLat: Double = 41.3111,
+    val searchCenterLng: Double = 69.2797,
+    val searchCenterLabel: String = "Toshkent · Markaz",
+    val isCustomSearchCenter: Boolean = false,
     val hasLiveGps: Boolean = false,
     val isFetchingNearbyStores: Boolean = false,
     val lastCacheTime: String = "14:20",
@@ -628,6 +691,11 @@ data class DokonTopUiState(
     val activeMapLens: MapLens = MapLens.QUALITY,
     val mapRadiusMeters: Int = 1000,
     val selectedStoreTypes: Set<String> = emptySet(),
-    val selectedMapStoreId: String? = "havas_yunusobod",
+    val selectedMapStoreId: String? = null,
+    val realDeals: List<RealDeal> = emptyList(),
+    val isFetchingRealDeals: Boolean = false,
+    val realDealReservations: List<RealDealReservation> = emptyList(),
+    val isAiSearching: Boolean = false,
+    val aiSearchResult: AiMapSearchResult? = null,
     val snackbarMessage: String? = null
 )

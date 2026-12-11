@@ -77,14 +77,18 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.window.Dialog
 import coil.compose.SubcomposeAsyncImage
+import androidx.compose.material.icons.rounded.Phone
+import uz.dokontop.app.FeatureFlags
 import uz.dokontop.app.data.AlertStatus
 import uz.dokontop.app.data.DealReservation
 import uz.dokontop.app.data.ExpiryDeal
 import uz.dokontop.app.data.PricePerception
 import uz.dokontop.app.data.Product
 import uz.dokontop.app.data.QualityAlert
+import uz.dokontop.app.data.RealDeal
 import uz.dokontop.app.data.StoreComputedMetrics
 import uz.dokontop.app.data.StorePromotion
+import uz.dokontop.app.data.SupabaseReservationResult
 import uz.dokontop.app.ui.components.CrispCard
 import uz.dokontop.app.ui.components.ExpandableText
 import uz.dokontop.app.ui.components.ExpiryDealFullCard
@@ -113,7 +117,14 @@ fun StoreProfileScreen(
     onReportIssue: () -> Unit,
     onOpenProduct: (String) -> Unit,
     onReserveExpiryDeal: (dealId: String, quantity: Int) -> DealReservation?,
-    onReportNoReceipt: (note: String) -> Unit
+    onReportNoReceipt: (note: String) -> Unit,
+    realDeals: List<RealDeal> = emptyList(),
+    onReserveRealDeal: (
+        deal: RealDeal,
+        buyerPhone: String,
+        quantity: Int,
+        onResult: (SupabaseReservationResult) -> Unit
+    ) -> Unit = { _, _, _, _ -> }
 ) {
     BackHandler(onBack = onBack)
 
@@ -122,8 +133,16 @@ fun StoreProfileScreen(
     var zoomedPhoto by remember { mutableStateOf<Triple<String, ProductVisualType, String?>?>(null) }
     var showFullStorefrontPhoto by remember { mutableStateOf(false) }
     var reservingDeal by remember { mutableStateOf<ExpiryDeal?>(null) }
+    var reservingRealDeal by remember { mutableStateOf<RealDeal?>(null) }
     val storefrontPhotoUrl = metric.store.effectiveStorefrontPhotoUrl?.takeIf { it.isNotBlank() }
     val landmarkNoteText = metric.store.effectiveLandmarkNote.trim()
+    val addressText = metric.store.address.trim()
+    val workingHoursText = metric.store.workingHours.trim()
+    val contactPhoneText = (metric.store.ownerPhone ?: metric.store.phone).trim()
+    val hasRealRating = metric.effectiveQualityRating > 0.0 && metric.store.qualityVotesCount > 0
+    val activeRealDeals = remember(realDeals) {
+        realDeals.filter { it.isActive && it.quantityLeft > 0 }
+    }
 
     // CRITICAL 24-HOUR PRIVATE WARNING RULE: Never show PRIVATE_24H alerts publicly on Store Profile!
     val publicFeedAlerts = remember(storeAlerts) {
@@ -261,33 +280,44 @@ fun StoreProfileScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                         Spacer(modifier = Modifier.height(6.dp))
-                        // Single crisp line: ★ rating · store type · verified location ✓
+                        // Single crisp line: real rating (if exists) · store type · verified/partner ✓
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Star,
-                                contentDescription = null,
-                                tint = DokonColors.SoftCoral,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = formatRating(metric.effectiveQualityRating),
-                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
-                                color = DokonColors.TextPrimary,
-                                maxLines = 1
-                            )
-                            Text(
-                                text = " (${metric.store.qualityVotesCount}) · ${metric.store.storeType}",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = DokonColors.TextSecondary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false)
-                            )
-                            if (metric.store.isLocationVerified) {
+                            if (hasRealRating) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Star,
+                                    contentDescription = null,
+                                    tint = DokonColors.SoftCoral,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = formatRating(metric.effectiveQualityRating),
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = DokonColors.TextPrimary,
+                                    maxLines = 1
+                                )
+                                Text(
+                                    text = " (${metric.store.qualityVotesCount}) · ${metric.store.storeType}",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = DokonColors.TextSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                            } else {
+                                Text(
+                                    text = "${metric.store.storeType} · ${formatDistance(metric.distanceMeters)}",
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                    color = DokonColors.TextSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                            }
+                            if (metric.store.isPartner || metric.store.isLocationVerified) {
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
@@ -300,13 +330,13 @@ fun StoreProfileScreen(
                                     )
                                     Icon(
                                         imageVector = Icons.Rounded.Verified,
-                                        contentDescription = "Tasdiqlangan lokatsiya",
+                                        contentDescription = if (metric.store.isPartner) "Rasmiy hamkor" else "Tasdiqlangan lokatsiya",
                                         tint = DokonColors.QualityGreen,
                                         modifier = Modifier.size(15.dp)
                                     )
                                     Spacer(modifier = Modifier.width(3.dp))
                                     Text(
-                                        text = "Tasdiqlangan ✓",
+                                        text = if (metric.store.isPartner) "Hamkor ✓" else "Tasdiqlangan ✓",
                                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                                         color = DokonColors.QualityGreenDark,
                                         maxLines = 1
@@ -315,7 +345,7 @@ fun StoreProfileScreen(
                             }
                         }
 
-                        // Subtle trust pills (only when present)
+                        // Subtle trust pills (only when real badges exist)
                         if (metric.hasHonestReceiptBadge || metric.nominations.isNotEmpty()) {
                             Spacer(modifier = Modifier.height(12.dp))
                             LazyRow(
@@ -379,7 +409,7 @@ fun StoreProfileScreen(
                 }
             }
 
-            // Clean White Info Rows Card (Mo'ljal, Masofa, Narx darajasi, Javob tezligi, Ish vaqti)
+            // Clean White Info Rows Card (ONLY real non-empty fields from Supabase / OSM)
             item {
                 Surface(
                     shape = RoundedCornerShape(20.dp),
@@ -390,6 +420,8 @@ fun StoreProfileScreen(
                         .padding(horizontal = 16.dp)
                 ) {
                     Column(modifier = Modifier.fillMaxWidth()) {
+                        var hasPreviousRow = false
+
                         if (landmarkNoteText.isNotBlank()) {
                             StoreProfileInfoRow(
                                 icon = Icons.Rounded.Place,
@@ -397,6 +429,25 @@ fun StoreProfileScreen(
                                 value = landmarkNoteText,
                                 modifier = Modifier.testTag("store_landmark_note")
                             )
+                            hasPreviousRow = true
+                        }
+
+                        if (addressText.isNotBlank()) {
+                            if (hasPreviousRow) {
+                                HorizontalDivider(
+                                    modifier = Modifier.padding(start = 52.dp, end = 16.dp),
+                                    color = DokonColors.CardBorder.copy(alpha = 0.6f)
+                                )
+                            }
+                            StoreProfileInfoRow(
+                                icon = Icons.Rounded.Storefront,
+                                label = "Manzil",
+                                value = addressText
+                            )
+                            hasPreviousRow = true
+                        }
+
+                        if (hasPreviousRow) {
                             HorizontalDivider(
                                 modifier = Modifier.padding(start = 52.dp, end = 16.dp),
                                 color = DokonColors.CardBorder.copy(alpha = 0.6f)
@@ -407,130 +458,189 @@ fun StoreProfileScreen(
                             label = "Masofa",
                             value = "${formatDistance(metric.distanceMeters)} · ${metric.store.district}"
                         )
-                        HorizontalDivider(
-                            modifier = Modifier.padding(start = 52.dp, end = 16.dp),
-                            color = DokonColors.CardBorder.copy(alpha = 0.6f)
-                        )
-                        StoreProfileInfoRow(
-                            icon = Icons.Rounded.Payments,
-                            label = "Narx darajasi",
-                            value = "★ ${formatRating(metric.effectivePriceRating)} · Savat ${formatSom(metric.cartTotalUzs)}",
-                            trailingBadgeText = priceTierLabel,
-                            trailingBadgeBg = priceTierBg,
-                            trailingBadgeFg = priceTierFg
-                        )
-                        HorizontalDivider(
-                            modifier = Modifier.padding(start = 52.dp, end = 16.dp),
-                            color = DokonColors.CardBorder.copy(alpha = 0.6f)
-                        )
-                        StoreProfileInfoRow(
-                            icon = Icons.Rounded.Forum,
-                            label = "Javob tezligi",
-                            value = "${commLens.cardLabelText} · ${metric.store.fastControlCount} ta tezkor nazorat"
-                        )
-                        HorizontalDivider(
-                            modifier = Modifier.padding(start = 52.dp, end = 16.dp),
-                            color = DokonColors.CardBorder.copy(alpha = 0.6f)
-                        )
-                        StoreProfileInfoRow(
-                            icon = Icons.Rounded.Schedule,
-                            label = "Ish vaqti va aloqa",
-                            value = "${metric.store.workingHours} · ${metric.store.phone}"
-                        )
+                        hasPreviousRow = true
+
+                        if (FeatureFlags.ENABLE_SMART_BASKET && metric.effectivePriceRating > 0.0 && metric.cartTotalUzs > 0) {
+                            HorizontalDivider(
+                                modifier = Modifier.padding(start = 52.dp, end = 16.dp),
+                                color = DokonColors.CardBorder.copy(alpha = 0.6f)
+                            )
+                            StoreProfileInfoRow(
+                                icon = Icons.Rounded.Payments,
+                                label = "Narx darajasi",
+                                value = "★ ${formatRating(metric.effectivePriceRating)} · Savat ${formatSom(metric.cartTotalUzs)}",
+                                trailingBadgeText = priceTierLabel,
+                                trailingBadgeBg = priceTierBg,
+                                trailingBadgeFg = priceTierFg
+                            )
+                        }
+
+                        if (FeatureFlags.ENABLE_COMPLAINTS && metric.store.fastControlCount > 0) {
+                            HorizontalDivider(
+                                modifier = Modifier.padding(start = 52.dp, end = 16.dp),
+                                color = DokonColors.CardBorder.copy(alpha = 0.6f)
+                            )
+                            StoreProfileInfoRow(
+                                icon = Icons.Rounded.Forum,
+                                label = "Javob tezligi",
+                                value = "${commLens.cardLabelText} · ${metric.store.fastControlCount} ta tezkor nazorat"
+                            )
+                        }
+
+                        if (workingHoursText.isNotBlank()) {
+                            HorizontalDivider(
+                                modifier = Modifier.padding(start = 52.dp, end = 16.dp),
+                                color = DokonColors.CardBorder.copy(alpha = 0.6f)
+                            )
+                            StoreProfileInfoRow(
+                                icon = Icons.Rounded.Schedule,
+                                label = "Ish vaqti",
+                                value = workingHoursText
+                            )
+                        }
+
+                        if (contactPhoneText.isNotBlank()) {
+                            HorizontalDivider(
+                                modifier = Modifier.padding(start = 52.dp, end = 16.dp),
+                                color = DokonColors.CardBorder.copy(alpha = 0.6f)
+                            )
+                            StoreProfileInfoRow(
+                                icon = Icons.Rounded.Phone,
+                                label = "Aloqa",
+                                value = contactPhoneText
+                            )
+                        }
                     }
                 }
             }
 
-            // Action Buttons Row: Rate + Report + No Receipt
-            item {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Button(
-                            onClick = { showRatingSheet = true },
-                            shape = CircleShape,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = DokonColors.BrandRose,
-                                contentColor = Color.White
-                            ),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                                .testTag("store_rate_button")
-                        ) {
-                            Text(
-                                text = "Baholash (+5)",
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
-                                maxLines = 1
-                            )
-                        }
-                        OutlinedButton(
-                            onClick = onReportIssue,
-                            shape = CircleShape,
-                            border = BorderStroke(1.dp, DokonColors.CardBorder),
-                            colors = ButtonDefaults.outlinedButtonColors(
-                                containerColor = Color.White,
-                                contentColor = DokonColors.TextPrimary
-                            ),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                                .testTag("store_report_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.ReportProblem,
-                                contentDescription = null,
-                                tint = DokonColors.TextPrimary,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = "Xabar berish",
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                color = DokonColors.TextPrimary,
-                                maxLines = 1
-                            )
-                        }
-                    }
-                    OutlinedButton(
-                        onClick = { showNoReceiptSheet = true },
-                        shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(1.dp, DokonColors.BrandRose.copy(alpha = 0.35f)),
-                        colors = ButtonDefaults.outlinedButtonColors(
-                            containerColor = Color.White,
-                            contentColor = DokonColors.BrandRose
-                        ),
+            // Action Buttons Row (strictly hidden when ENABLE_COMPLAINTS is false)
+            if (FeatureFlags.ENABLE_COMPLAINTS) {
+                item {
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(48.dp)
-                            .testTag("store_no_receipt_button")
+                            .padding(horizontal = 16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.ReceiptLong,
-                            contentDescription = null,
-                            tint = DokonColors.BrandRose,
-                            modifier = Modifier.size(17.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Button(
+                                onClick = { showRatingSheet = true },
+                                shape = CircleShape,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = DokonColors.BrandRose,
+                                    contentColor = Color.White
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("store_rate_button")
+                            ) {
+                                Text(
+                                    text = "Baholash (+5)",
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
+                                    maxLines = 1
+                                )
+                            }
+                            if (FeatureFlags.ENABLE_SCANNER) {
+                                OutlinedButton(
+                                    onClick = onReportIssue,
+                                    shape = CircleShape,
+                                    border = BorderStroke(1.dp, DokonColors.CardBorder),
+                                    colors = ButtonDefaults.outlinedButtonColors(
+                                        containerColor = Color.White,
+                                        contentColor = DokonColors.TextPrimary
+                                    ),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("store_report_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.ReportProblem,
+                                        contentDescription = null,
+                                        tint = DokonColors.TextPrimary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = "Xabar berish",
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                        color = DokonColors.TextPrimary,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                        OutlinedButton(
+                            onClick = { showNoReceiptSheet = true },
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, DokonColors.BrandRose.copy(alpha = 0.35f)),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = Color.White,
+                                contentColor = DokonColors.BrandRose
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("store_no_receipt_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ReceiptLong,
+                                contentDescription = null,
+                                tint = DokonColors.BrandRose,
+                                modifier = Modifier.size(17.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Menga chek berilmadi",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                color = DokonColors.BrandRose,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
+
+            // REAL Supabase Deals for THIS store ONLY (hidden completely when empty!)
+            if (FeatureFlags.ENABLE_REAL_DEALS && activeRealDeals.isNotEmpty()) {
+                item {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
                         Text(
-                            text = "Menga chek berilmadi",
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                            color = DokonColors.BrandRose,
-                            maxLines = 1
+                            text = "Faol chegirmalar",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = DokonColors.TextPrimary
+                        )
+                        StatusPill(
+                            text = "${activeRealDeals.size} ta faol",
+                            backgroundColor = DokonColors.SoftRoseTint,
+                            contentColor = DokonColors.BrandRose
+                        )
+                    }
+                }
+                items(activeRealDeals, key = { it.id }) { deal ->
+                    Box(modifier = Modifier.padding(horizontal = 16.dp)) {
+                        RealDealCard(
+                            deal = deal,
+                            storeNameOverride = metric.store.fullTitle,
+                            onReserveClick = { reservingRealDeal = deal }
                         )
                     }
                 }
             }
 
-            // Active Yaroqli chegirmalar in this store (if any)
-            if (expiryDeals.isNotEmpty()) {
+            // Legacy Expiry Deals (only when legacy mode is active and realDeals are not replacing them)
+            if (FeatureFlags.hasAnyLegacyShopperExtras && expiryDeals.isNotEmpty()) {
                 item {
                     Row(
                         modifier = Modifier
@@ -561,68 +671,70 @@ fun StoreProfileScreen(
                 }
             }
 
-            // Public Transparency Feed (Oldin -> Keyin proofs & Overdue alerts)
-            item {
-                Text(
-                    text = "Shaffoflik va sifat nazorati tarixi",
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                    color = DokonColors.TextPrimary,
-                    modifier = Modifier.padding(horizontal = 16.dp)
-                )
-            }
-
-            if (publicFeedAlerts.isEmpty()) {
+            // Public Transparency Feed (hidden when ENABLE_COMPLAINTS is false)
+            if (FeatureFlags.ENABLE_COMPLAINTS) {
                 item {
-                    Box(modifier = Modifier.padding(horizontal = 16.dp)) {
-                        CrispCard(
-                            cornerRadius = 18.dp,
-                            containerColor = Color.White,
-                            borderColor = DokonColors.CardBorder
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(16.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                    Text(
+                        text = "Shaffoflik va sifat nazorati tarixi",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        color = DokonColors.TextPrimary,
+                        modifier = Modifier.padding(horizontal = 16.dp)
+                    )
+                }
+
+                if (publicFeedAlerts.isEmpty()) {
+                    item {
+                        Box(modifier = Modifier.padding(horizontal = 16.dp)) {
+                            CrispCard(
+                                cornerRadius = 18.dp,
+                                containerColor = Color.White,
+                                borderColor = DokonColors.CardBorder
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.CheckCircle,
-                                    contentDescription = null,
-                                    tint = DokonColors.QualityGreen,
-                                    modifier = Modifier.size(22.dp)
-                                )
-                                Spacer(modifier = Modifier.width(12.dp))
-                                Column {
-                                    Text(
-                                        text = "Ommaviy qoidabuzarliklar yo'q",
-                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                        color = DokonColors.TextPrimary
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(16.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.CheckCircle,
+                                        contentDescription = null,
+                                        tint = DokonColors.QualityGreen,
+                                        modifier = Modifier.size(22.dp)
                                     )
-                                    Text(
-                                        text = "Oxirgi 30 kunda kechikkan muddati o'tgan tovar aniqlanmadi.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = DokonColors.TextSecondary
-                                    )
+                                    Spacer(modifier = Modifier.width(12.dp))
+                                    Column {
+                                        Text(
+                                            text = "Ommaviy qoidabuzarliklar yo'q",
+                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = DokonColors.TextPrimary
+                                        )
+                                        Text(
+                                            text = "Oxirgi 30 kunda kechikkan muddati o'tgan tovar aniqlanmadi.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = DokonColors.TextSecondary
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
-                }
-            } else {
-                items(publicFeedAlerts, key = { it.id }) { alert ->
-                    Box(modifier = Modifier.padding(horizontal = 16.dp)) {
-                        PublicTransparencyAlertCard(
-                            alert = alert,
-                            onZoomPhoto = { label, path ->
-                                zoomedPhoto = Triple(label, alert.visualType, path)
-                            }
-                        )
+                } else {
+                    items(publicFeedAlerts, key = { it.id }) { alert ->
+                        Box(modifier = Modifier.padding(horizontal = 16.dp)) {
+                            PublicTransparencyAlertCard(
+                                alert = alert,
+                                onZoomPhoto = { label, path ->
+                                    zoomedPhoto = Triple(label, alert.visualType, path)
+                                }
+                            )
+                        }
                     }
                 }
             }
 
-            // Honest Store Promotions (if any)
-            if (promotions.isNotEmpty()) {
+            // Honest Store Promotions (only when legacy features enabled and non-empty)
+            if (FeatureFlags.hasAnyLegacyShopperExtras && promotions.isNotEmpty()) {
                 item {
                     Text(
                         text = "Do'kondagi halol aksiyalar",
@@ -679,49 +791,51 @@ fun StoreProfileScreen(
                 }
             }
 
-            // Top Products in this Store
-            item {
-                Text(
-                    text = "Asosiy mahsulotlar narxi",
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                    color = DokonColors.TextPrimary,
-                    modifier = Modifier.padding(horizontal = 16.dp)
-                )
-            }
-            items(products.take(5), key = { it.id }) { product ->
-                val storePrice = product.priceByStore[metric.store.id] ?: product.minPriceUzs
-                Box(modifier = Modifier.padding(horizontal = 16.dp)) {
-                    CrispCard(
-                        cornerRadius = 16.dp,
-                        onClick = { onOpenProduct(product.id) }
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically
+            // Top Products in this Store (hidden when ENABLE_SMART_BASKET is false)
+            if (FeatureFlags.ENABLE_SMART_BASKET && products.isNotEmpty()) {
+                item {
+                    Text(
+                        text = "Asosiy mahsulotlar narxi",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        color = DokonColors.TextPrimary,
+                        modifier = Modifier.padding(horizontal = 16.dp)
+                    )
+                }
+                items(products.take(5), key = { it.id }) { product ->
+                    val storePrice = product.priceByStore[metric.store.id] ?: product.minPriceUzs
+                    Box(modifier = Modifier.padding(horizontal = 16.dp)) {
+                        CrispCard(
+                            cornerRadius = 16.dp,
+                            onClick = { onOpenProduct(product.id) }
                         ) {
-                            ProductThumbnail(visualType = product.visualType, size = 48.dp, cornerRadius = 12.dp)
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                ProductThumbnail(visualType = product.visualType, size = 48.dp, cornerRadius = 12.dp)
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = product.name,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = DokonColors.TextPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = product.unitLabel,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = DokonColors.TextSecondary
+                                    )
+                                }
                                 Text(
-                                    text = product.name,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = DokonColors.TextPrimary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = product.unitLabel,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = DokonColors.TextSecondary
+                                    text = formatSom(storePrice),
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                    color = DokonColors.TextPrimary
                                 )
                             }
-                            Text(
-                                text = formatSom(storePrice),
-                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
-                                color = DokonColors.TextPrimary
-                            )
                         }
                     }
                 }
@@ -1019,6 +1133,16 @@ fun StoreProfileScreen(
                 }
             }
         }
+    }
+
+    reservingRealDeal?.let { deal ->
+        val freshDeal = activeRealDeals.firstOrNull { it.id == deal.id } ?: deal
+        RealDealReservationSheet(
+            deal = freshDeal,
+            storeDisplayName = metric.store.fullTitle,
+            onDismiss = { reservingRealDeal = null },
+            onSubmitReservation = onReserveRealDeal
+        )
     }
 
     reservingDeal?.let { deal ->

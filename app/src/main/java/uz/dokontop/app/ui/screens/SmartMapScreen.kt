@@ -51,19 +51,26 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AddBusiness
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.EmojiEvents
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.LocalFireDepartment
+import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Map
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Storefront
@@ -84,6 +91,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -112,15 +120,26 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import kotlin.math.max
 import org.osmdroid.config.Configuration
+import org.osmdroid.events.MapEventsReceiver
+import org.osmdroid.events.MapListener
+import org.osmdroid.events.ScrollEvent
+import org.osmdroid.events.ZoomEvent
 import org.osmdroid.tileprovider.tilesource.TileSourceFactory
 import org.osmdroid.util.GeoPoint
+import org.osmdroid.views.CustomZoomButtonsController
 import org.osmdroid.views.MapView
+import org.osmdroid.views.overlay.MapEventsOverlay
 import org.osmdroid.views.overlay.Marker
 import org.osmdroid.views.overlay.Polygon
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.input.ImeAction
+import uz.dokontop.app.FeatureFlags
+import uz.dokontop.app.data.AiMapSearchResult
 import uz.dokontop.app.data.AlertStatus
 import uz.dokontop.app.data.DokonTopUiState
 import uz.dokontop.app.data.MapFilter
 import uz.dokontop.app.data.MapLens
+import uz.dokontop.app.data.RealDeal
 import uz.dokontop.app.data.StoreComputedMetrics
 import uz.dokontop.app.data.StoreNomination
 import uz.dokontop.app.data.StoreTier
@@ -143,8 +162,10 @@ fun SmartMapScreen(
     onSelectStore: (String?) -> Unit,
     onOpenStoreProfile: (String) -> Unit,
     onReportStoreIssue: (String) -> Unit = {},
-    onLocationDetected: (Double, Double, Boolean) -> Unit,
+    onLocationDetected: (Double, Double, Boolean, Boolean) -> Unit,
     onRefreshNearbyStores: (Double, Double) -> Unit,
+    onSelectSearchCenter: (Double, Double, String?) -> Unit = { lat, lng, _ -> onRefreshNearbyStores(lat, lng) },
+    onShowNotice: (String) -> Unit = {},
     onSelectRadius: (Int) -> Unit = {},
     onToggleStoreType: (String) -> Unit = {},
     onClearStoreTypes: () -> Unit = {},
@@ -159,9 +180,12 @@ fun SmartMapScreen(
         onProgressStage: (String) -> Unit,
         onResult: (Boolean, String) -> Unit
     ) -> Unit = { _, _, _, _, _, _, _, _, _ -> },
+    onAiSearch: (String) -> Unit = {},
+    onClearAiSearch: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     var searchQuery by remember { mutableStateOf("") }
     var isListMode by remember { mutableStateOf(false) }
     var showFiltersSheet by remember { mutableStateOf(false) }
@@ -170,44 +194,104 @@ fun SmartMapScreen(
     var showAddStoreDialog by remember { mutableStateOf(false) }
     var addStoreTargetLat by remember { mutableStateOf(uiState.userLat) }
     var addStoreTargetLng by remember { mutableStateOf(uiState.userLng) }
+    var cameraCenterLat by remember { mutableDoubleStateOf(uiState.searchCenterLat) }
+    var cameraCenterLng by remember { mutableDoubleStateOf(uiState.searchCenterLng) }
     val hasActiveMapFilters = uiState.selectedStoreTypes.isNotEmpty() ||
         uiState.activeMapLens != MapLens.QUALITY ||
         uiState.mapRadiusMeters != 1000 ||
         uiState.activeMapFilter != MapFilter.BARCHASI
+
+    LaunchedEffect(uiState.searchCenterLat, uiState.searchCenterLng) {
+        cameraCenterLat = uiState.searchCenterLat
+        cameraCenterLng = uiState.searchCenterLng
+        val mv = mapViewRef
+        if (mv != null) {
+            val cur = mv.mapCenter
+            val dist = FloatArray(1)
+            if (cur != null) {
+                android.location.Location.distanceBetween(
+                    cur.latitude,
+                    cur.longitude,
+                    uiState.searchCenterLat,
+                    uiState.searchCenterLng,
+                    dist
+                )
+            }
+            if (cur == null || dist[0] > 30f) {
+                mv.controller.animateTo(GeoPoint(uiState.searchCenterLat, uiState.searchCenterLng))
+            }
+        }
+    }
+
+    val hasPannedToNewArea = remember(
+        cameraCenterLat,
+        cameraCenterLng,
+        uiState.searchCenterLat,
+        uiState.searchCenterLng,
+        uiState.mapRadiusMeters
+    ) {
+        val dist = FloatArray(1)
+        android.location.Location.distanceBetween(
+            uiState.searchCenterLat,
+            uiState.searchCenterLng,
+            cameraCenterLat,
+            cameraCenterLng,
+            dist
+        )
+        val thresholdMeters = (uiState.mapRadiusMeters * 0.35f).coerceIn(250f, 900f)
+        dist[0] >= thresholdMeters
+    }
 
     remember(context) {
         Configuration.getInstance().userAgentValue = context.packageName
         true
     }
 
-    val fetchLocation = remember(context) {
-        {
-            val hasFine = ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.ACCESS_FINE_LOCATION
-            ) == PackageManager.PERMISSION_GRANTED
-            val hasCoarse = ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.ACCESS_COARSE_LOCATION
-            ) == PackageManager.PERMISSION_GRANTED
-            if (hasFine || hasCoarse) {
-                try {
-                    val fused = LocationServices.getFusedLocationProviderClient(context)
-                    fused.lastLocation.addOnSuccessListener { loc ->
-                        if (loc != null && loc.latitude in 37.0..46.0 && loc.longitude in 55.0..74.0) {
-                            onLocationDetected(loc.latitude, loc.longitude, true)
-                            mapViewRef?.controller?.setZoom(15.8)
-                            mapViewRef?.controller?.animateTo(GeoPoint(loc.latitude, loc.longitude))
-                        } else {
-                            mapViewRef?.controller?.setZoom(15.2)
-                            mapViewRef?.controller?.animateTo(GeoPoint(uiState.userLat, uiState.userLng))
-                        }
-                    }
-                } catch (_: SecurityException) {
-                    mapViewRef?.controller?.setZoom(15.2)
-                    mapViewRef?.controller?.animateTo(GeoPoint(uiState.userLat, uiState.userLng))
-                }
+    fun handleGpsUnavailable(fromUserRecenter: Boolean) {
+        if (fromUserRecenter) {
+            if (uiState.hasLiveGps) {
+                cameraCenterLat = uiState.userLat
+                cameraCenterLng = uiState.userLng
+                onLocationDetected(uiState.userLat, uiState.userLng, true, true)
+                mapViewRef?.controller?.setZoom(15.6)
+                mapViewRef?.controller?.animateTo(GeoPoint(uiState.userLat, uiState.userLng))
+            } else {
+                onShowNotice("GPS joylashuvi aniqlanmadi. Hududni filtrdan yoki xaritadan tanlang.")
             }
+        }
+    }
+
+    fun fetchLocation(fromUserRecenter: Boolean) {
+        val hasFine = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.ACCESS_FINE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+        val hasCoarse = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.ACCESS_COARSE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+        if (hasFine || hasCoarse) {
+            try {
+                val fused = LocationServices.getFusedLocationProviderClient(context)
+                fused.lastLocation.addOnSuccessListener { loc ->
+                    if (loc != null && loc.latitude in 37.0..46.0 && loc.longitude in 55.0..74.0) {
+                        val shouldMoveMap = fromUserRecenter || !uiState.isCustomSearchCenter
+                        if (shouldMoveMap) {
+                            cameraCenterLat = loc.latitude
+                            cameraCenterLng = loc.longitude
+                            mapViewRef?.controller?.setZoom(15.6)
+                            mapViewRef?.controller?.animateTo(GeoPoint(loc.latitude, loc.longitude))
+                        }
+                        onLocationDetected(loc.latitude, loc.longitude, true, fromUserRecenter)
+                    } else {
+                        handleGpsUnavailable(fromUserRecenter)
+                    }
+                }
+            } catch (_: SecurityException) {
+                handleGpsUnavailable(fromUserRecenter)
+            }
+        } else if (fromUserRecenter) {
+            handleGpsUnavailable(true)
         }
     }
 
@@ -217,15 +301,14 @@ fun SmartMapScreen(
         val granted = grants[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
             grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true
         if (granted) {
-            fetchLocation()
+            fetchLocation(fromUserRecenter = true)
         } else {
-            mapViewRef?.controller?.setZoom(15.2)
-            mapViewRef?.controller?.animateTo(GeoPoint(uiState.userLat, uiState.userLng))
+            handleGpsUnavailable(fromUserRecenter = true)
         }
     }
 
     LaunchedEffect(Unit) {
-        fetchLocation()
+        fetchLocation(fromUserRecenter = false)
     }
 
     LaunchedEffect(uiState.mapRadiusMeters, mapViewRef) {
@@ -237,13 +320,34 @@ fun SmartMapScreen(
             else -> 12.8
         }
         mapView.controller.setZoom(targetZoom)
-        mapView.controller.animateTo(GeoPoint(uiState.userLat, uiState.userLng))
+        mapView.controller.animateTo(GeoPoint(uiState.searchCenterLat, uiState.searchCenterLng))
     }
 
     val activeDealsByStore = remember(uiState.expiryDeals) {
         uiState.expiryDeals
             .filter { it.isActive && it.remainingQty > 0 }
             .groupBy { it.storeId }
+    }
+
+    val activeRealDealsByStore = remember(uiState.realDeals) {
+        uiState.realDeals
+            .filter { it.isActive && it.quantityLeft > 0 }
+            .groupBy { it.storeId }
+    }
+
+    val aiMatchByStoreId = remember(uiState.aiSearchResult) {
+        uiState.aiSearchResult
+            ?.takeIf { it.isSuccess }
+            ?.matches
+            ?.associateBy { it.storeId }
+            .orEmpty()
+    }
+
+    LaunchedEffect(uiState.aiSearchResult) {
+        val topId = uiState.aiSearchResult?.takeIf { it.isSuccess }?.matches?.firstOrNull()?.storeId
+            ?: return@LaunchedEffect
+        val target = storeMetrics.firstOrNull { it.store.id == topId } ?: return@LaunchedEffect
+        mapViewRef?.controller?.animateTo(GeoPoint(target.store.displayLat, target.store.displayLng))
     }
 
     val filteredStores = remember(
@@ -253,7 +357,9 @@ fun SmartMapScreen(
         uiState.mapRadiusMeters,
         uiState.selectedStoreTypes,
         searchQuery,
-        activeDealsByStore
+        activeDealsByStore,
+        activeRealDealsByStore,
+        aiMatchByStoreId
     ) {
         fun normalizeUz(text: String): String =
             text.trim().lowercase().replace(Regex("['’‘ʻʼ`]"), "")
@@ -267,6 +373,13 @@ fun SmartMapScreen(
             inRadius
         } else {
             inRadius.filter { it.store.normalizedTypeCode in uiState.selectedStoreTypes }
+        }
+
+        // When AI search matched specific stores, prioritize showing those exact 1–5 real stores!
+        if (aiMatchByStoreId.isNotEmpty()) {
+            val aiMatched = byType.filter { it.store.id in aiMatchByStoreId }
+                .sortedBy { aiMatchByStoreId[it.store.id]?.rank ?: Int.MAX_VALUE }
+            if (aiMatched.isNotEmpty()) return@remember aiMatched
         }
 
         val byQuery = if (normQuery.isEmpty() || isGenericStoreQuery) {
@@ -287,20 +400,22 @@ fun SmartMapScreen(
                 MapLens.QUALITY -> byQuery
                 MapLens.PRICE -> byQuery.sortedByDescending { it.effectivePriceRating }
                 MapLens.COMMUNICATION -> byQuery.sortedBy {
-                    if (it.store.isOwnerVerified || it.store.isFromSupabase || it.store.fastControlCount >= 5) {
-                        it.store.avgResponseHours
+                    if (it.store.isPartner || it.store.isOwnerVerified || it.store.isFromSupabase) {
+                        if (it.store.avgResponseHours > 0.0) it.store.avgResponseHours else 10.0
                     } else {
                         999.0
                     }
                 }
             }
             MapFilter.YAROQLI_CHEGIRMA -> {
-                val withDeals = byQuery.filter { activeDealsByStore.containsKey(it.store.id) }
-                if (withDeals.isNotEmpty()) {
-                    withDeals.sortedByDescending { m ->
-                        activeDealsByStore[m.store.id]?.maxOfOrNull { it.discountPercent } ?: 0
-                    }
-                } else byQuery
+                val withDeals = byQuery.filter {
+                    activeRealDealsByStore.containsKey(it.store.id) || activeDealsByStore.containsKey(it.store.id)
+                }
+                withDeals.sortedByDescending { m ->
+                    val realMax = activeRealDealsByStore[m.store.id]?.maxOfOrNull { it.effectiveDiscountPercent } ?: 0
+                    val legacyMax = activeDealsByStore[m.store.id]?.maxOfOrNull { it.discountPercent } ?: 0
+                    maxOf(realMax, legacyMax)
+                }
             }
             MapFilter.ENG_SIFATLI -> byQuery.sortedByDescending { it.effectiveQualityRating }
             MapFilter.ENG_ARZON -> byQuery.sortedBy { it.cartTotalUzs }
@@ -310,12 +425,17 @@ fun SmartMapScreen(
     }
 
     val cheapestBasketPrice = remember(storeMetrics) {
-        storeMetrics.minOfOrNull { it.cartTotalUzs } ?: 152_400
+        if (FeatureFlags.ENABLE_SMART_BASKET) {
+            storeMetrics.filter { it.cartTotalUzs > 0 }.minOfOrNull { it.cartTotalUzs } ?: 0
+        } else {
+            0
+        }
     }
 
-    val selectedMetric = remember(filteredStores, uiState.selectedMapStoreId) {
+    val selectedMetric = remember(filteredStores, storeMetrics, uiState.selectedMapStoreId) {
         val selectedId = uiState.selectedMapStoreId ?: return@remember null
         filteredStores.firstOrNull { it.store.id == selectedId }
+            ?: storeMetrics.firstOrNull { it.store.id == selectedId }
     }
 
     val storeClusters = remember(filteredStores) {
@@ -357,20 +477,61 @@ fun SmartMapScreen(
                     MapView(ctx).apply {
                         setTileSource(TileSourceFactory.MAPNIK)
                         setMultiTouchControls(true)
-                        controller.setZoom(15.8)
-                        controller.setCenter(GeoPoint(uiState.userLat, uiState.userLng))
+                        isFlingEnabled = true
+                        minZoomLevel = 5.0
+                        maxZoomLevel = 20.5
+                        zoomController.setVisibility(CustomZoomButtonsController.Visibility.NEVER)
+                        controller.setZoom(15.0)
+                        controller.setCenter(GeoPoint(uiState.searchCenterLat, uiState.searchCenterLng))
+                        addMapListener(object : MapListener {
+                            override fun onScroll(event: ScrollEvent?): Boolean {
+                                val center = mapCenter
+                                if (center != null) {
+                                    cameraCenterLat = center.latitude
+                                    cameraCenterLng = center.longitude
+                                }
+                                return false
+                            }
+
+                            override fun onZoom(event: ZoomEvent?): Boolean {
+                                val center = mapCenter
+                                if (center != null) {
+                                    cameraCenterLat = center.latitude
+                                    cameraCenterLng = center.longitude
+                                }
+                                return false
+                            }
+                        })
                         mapViewRef = this
                     }
                 },
                 update = { mapView ->
                     mapView.overlays.clear()
 
-                    val userGeoPoint = GeoPoint(uiState.userLat, uiState.userLng)
+                    // Long-press anywhere on the map to set custom search center (does not block double-tap zoom)
+                    val mapEventsOverlay = MapEventsOverlay(object : MapEventsReceiver {
+                        override fun singleTapConfirmedHelper(p: GeoPoint?): Boolean = false
+
+                        override fun longPressHelper(p: GeoPoint?): Boolean {
+                            if (p != null) {
+                                activeClusterStores = emptyList()
+                                cameraCenterLat = p.latitude
+                                cameraCenterLng = p.longitude
+                                onSelectSearchCenter(p.latitude, p.longitude, null)
+                                mapView.controller.animateTo(p)
+                                return true
+                            }
+                            return false
+                        }
+                    })
+                    mapView.overlays.add(mapEventsOverlay)
+
+                    val searchCenterGeoPoint = GeoPoint(uiState.searchCenterLat, uiState.searchCenterLng)
                     val density = context.resources.displayMetrics.density
 
-                    // Soft stroked radius circle around current center/user
+                    // Soft stroked radius circle around active search center
                     val radiusCircle = Polygon(mapView).apply {
-                        points = Polygon.pointsAsCircle(userGeoPoint, uiState.mapRadiusMeters.toDouble())
+                        points = Polygon.pointsAsCircle(searchCenterGeoPoint, uiState.mapRadiusMeters.toDouble())
                         fillPaint.color = android.graphics.Color.parseColor("#14E11D48")
                         outlinePaint.color = android.graphics.Color.parseColor("#99E11D48")
                         outlinePaint.strokeWidth = 2.2f * density
@@ -382,13 +543,27 @@ fun SmartMapScreen(
                     }
                     mapView.overlays.add(radiusCircle)
 
-                    val userMarker = Marker(mapView).apply {
-                        position = userGeoPoint
-                        setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
-                        title = "Sizning joylashuvingiz"
-                        icon = createUserDotDrawable(context)
+                    // Show real GPS blue dot only when real GPS is active
+                    if (uiState.hasLiveGps) {
+                        val gpsMarker = Marker(mapView).apply {
+                            position = GeoPoint(uiState.userLat, uiState.userLng)
+                            setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+                            title = "Sizning GPS joylashuvingiz"
+                            icon = createLiveGpsDotDrawable(context)
+                        }
+                        mapView.overlays.add(gpsMarker)
                     }
-                    mapView.overlays.add(userMarker)
+
+                    // Show search center target dot when using a custom/non-GPS center
+                    if (uiState.isCustomSearchCenter || !uiState.hasLiveGps) {
+                        val centerMarker = Marker(mapView).apply {
+                            position = searchCenterGeoPoint
+                            setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+                            title = "Qidiruv markazi: ${uiState.searchCenterLabel}"
+                            icon = createUserDotDrawable(context)
+                        }
+                        mapView.overlays.add(centerMarker)
+                    }
 
                     storeClusters.forEach { cluster ->
                         val isCartMode = uiState.activeMapFilter == MapFilter.MENING_SAVATIM
@@ -429,18 +604,26 @@ fun SmartMapScreen(
                         } else {
                             val metric = cluster.first()
                             val isSelected = metric.store.id == selectedMetric?.store?.id
-                            val storeDeals = activeDealsByStore[metric.store.id].orEmpty()
-                            val bestDiscountPct = storeDeals.maxOfOrNull { it.discountPercent } ?: 0
+                            val storeRealDeals = activeRealDealsByStore[metric.store.id].orEmpty()
+                            val storeLegacyDeals = activeDealsByStore[metric.store.id].orEmpty()
+                            val bestRealPct = storeRealDeals.maxOfOrNull { it.effectiveDiscountPercent } ?: 0
+                            val bestLegacyPct = storeLegacyDeals.maxOfOrNull { it.discountPercent } ?: 0
+                            val bestDiscountPct = maxOf(bestRealPct, bestLegacyPct)
+                            val hasAnyDeal = storeRealDeals.isNotEmpty() || storeLegacyDeals.isNotEmpty()
+                            val aiMatch = aiMatchByStoreId[metric.store.id]
                             val shortName = metric.store.name.take(13)
                             val lensVisual = resolveLensVisual(uiState.activeMapLens, metric, cheapestBasketPrice)
 
                             val label = when {
-                                isDealMode && bestDiscountPct > 0 -> "-$bestDiscountPct% · $shortName"
-                                isCartMode -> "${formatShortSom(metric.cartTotalUzs)} · $shortName"
+                                aiMatch != null -> "AI #${aiMatch.rank} · $shortName"
+                                hasAnyDeal && bestDiscountPct > 0 -> "-$bestDiscountPct% · $shortName"
+                                hasAnyDeal -> "Chegirma · $shortName"
+                                FeatureFlags.ENABLE_SMART_BASKET && isCartMode && metric.cartTotalUzs > 0 ->
+                                    "${formatShortSom(metric.cartTotalUzs)} · $shortName"
                                 else -> "${lensVisual.pinBadgeText} · $shortName"
                             }
 
-                            val markerTier = if (isCartMode) {
+                            val markerTier = if (FeatureFlags.ENABLE_SMART_BASKET && isCartMode && metric.cartTotalUzs > 0) {
                                 when {
                                     metric.cartTotalUzs <= cheapestBasketPrice + 4_000 -> StoreTier.GREEN
                                     metric.cartTotalUzs <= cheapestBasketPrice + 15_000 -> StoreTier.AMBER
@@ -450,13 +633,15 @@ fun SmartMapScreen(
                                 lensVisual.tier
                             }
 
-                            val hasNominationRing = metric.nominations.isNotEmpty() &&
+                            val hasNominationRing = (aiMatch != null) || (metric.nominations.isNotEmpty() &&
                                 uiState.activeMapLens == MapLens.QUALITY && when (uiState.activeMapFilter) {
                                     MapFilter.ENG_SIFATLI -> StoreNomination.ENG_SIFATLI in metric.nominations
                                     MapFilter.ENG_ARZON -> StoreNomination.ENG_ARZON in metric.nominations
                                     MapFilter.ENG_YAXSHI -> StoreNomination.ENG_YAXSHI in metric.nominations
                                     else -> true
-                                }
+                                })
+
+                            val isDealHighlightPin = (isDealMode && hasAnyDeal) || (hasAnyDeal && bestDiscountPct > 0) || aiMatch != null
 
                             val marker = Marker(mapView).apply {
                                 position = GeoPoint(metric.store.displayLat, metric.store.displayLng)
@@ -468,8 +653,8 @@ fun SmartMapScreen(
                                     tier = markerTier,
                                     hasNominationRing = hasNominationRing,
                                     isSelected = isSelected,
-                                    isDealHighlight = isDealMode && bestDiscountPct > 0,
-                                    isNeutral = !isCartMode && !(isDealMode && bestDiscountPct > 0) && lensVisual.isNeutral
+                                    isDealHighlight = isDealHighlightPin,
+                                    isNeutral = !isCartMode && !isDealHighlightPin && lensVisual.isNeutral
                                 )
                                 setOnMarkerClickListener { _, _ ->
                                     activeClusterStores = emptyList()
@@ -542,7 +727,9 @@ fun SmartMapScreen(
                             metric = metric,
                             activeLens = uiState.activeMapLens,
                             cheapestBasketPrice = cheapestBasketPrice,
-                            isCartFilter = uiState.activeMapFilter == MapFilter.MENING_SAVATIM,
+                            isCartFilter = FeatureFlags.ENABLE_SMART_BASKET && uiState.activeMapFilter == MapFilter.MENING_SAVATIM,
+                            realDeals = activeRealDealsByStore[metric.store.id].orEmpty(),
+                            aiMatchReason = aiMatchByStoreId[metric.store.id]?.reason,
                             onClick = { onOpenStoreProfile(metric.store.id) }
                         )
                     }
@@ -550,94 +737,293 @@ fun SmartMapScreen(
             }
         }
 
-        // Single Floating Search Pill with integrated Filters (Sliders) icon button
-        Surface(
-            shape = CircleShape,
-            color = DokonColors.CardSurface,
-            shadowElevation = 6.dp,
-            border = BorderStroke(1.dp, DokonColors.CardBorder.copy(alpha = 0.75f)),
+        // Top Floating Stack: Single Floating Search Pill (+ AI Sparkle) + Optional AI Results Card
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .statusBarsPadding()
                 .padding(horizontal = 16.dp, vertical = 10.dp)
-                .height(52.dp)
-                .align(Alignment.TopCenter)
+                .align(Alignment.TopCenter),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Row(
+            Surface(
+                shape = CircleShape,
+                color = DokonColors.CardSurface,
+                shadowElevation = 6.dp,
+                border = BorderStroke(
+                    1.dp,
+                    if (uiState.aiSearchResult?.isSuccess == true) {
+                        DokonColors.BrandRose.copy(alpha = 0.55f)
+                    } else {
+                        DokonColors.CardBorder.copy(alpha = 0.75f)
+                    }
+                ),
                 modifier = Modifier
-                    .fillMaxSize()
-                    .padding(start = 16.dp, end = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
+                    .fillMaxWidth()
+                    .height(52.dp)
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Search,
-                    contentDescription = "Do'kon qidirish",
-                    tint = DokonColors.TextSecondary,
-                    modifier = Modifier.size(20.dp)
-                )
-                Spacer(modifier = Modifier.width(10.dp))
-                Box(modifier = Modifier.weight(1f)) {
-                    if (searchQuery.isEmpty()) {
-                        Text(
-                            text = "Do'kon qidirish",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = DokonColors.TextTertiary
-                        )
-                    }
-                    BasicTextField(
-                        value = searchQuery,
-                        onValueChange = { searchQuery = it },
-                        singleLine = true,
-                        textStyle = MaterialTheme.typography.bodyMedium.copy(color = DokonColors.TextPrimary),
-                        cursorBrush = SolidColor(DokonColors.BrandRose),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("map_search_input")
-                    )
-                }
-                if (searchQuery.isNotEmpty()) {
-                    IconButton(
-                        onClick = { searchQuery = "" },
-                        modifier = Modifier.size(36.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Close,
-                            contentDescription = "Tozalash",
-                            tint = DokonColors.TextSecondary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                }
-                Box(
+                Row(
                     modifier = Modifier
-                        .size(1.dp, 22.dp)
-                        .background(DokonColors.CardBorder)
-                )
-                Spacer(modifier = Modifier.width(4.dp))
-                Box(contentAlignment = Alignment.Center) {
-                    IconButton(
-                        onClick = { showFiltersSheet = true },
+                        .fillMaxSize()
+                        .padding(start = 16.dp, end = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Search,
+                        contentDescription = "Do'kon qidirish",
+                        tint = DokonColors.TextSecondary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Box(modifier = Modifier.weight(1f)) {
+                        if (searchQuery.isEmpty()) {
+                            Text(
+                                text = "AI qidiruv yoki do'kon nomi...",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = DokonColors.TextTertiary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        BasicTextField(
+                            value = searchQuery,
+                            onValueChange = {
+                                searchQuery = it
+                                if (uiState.aiSearchResult != null) {
+                                    onClearAiSearch()
+                                }
+                            },
+                            singleLine = true,
+                            textStyle = MaterialTheme.typography.bodyMedium.copy(color = DokonColors.TextPrimary),
+                            cursorBrush = SolidColor(DokonColors.BrandRose),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                            keyboardActions = KeyboardActions(
+                                onSearch = {
+                                    keyboardController?.hide()
+                                    if (searchQuery.isNotBlank()) {
+                                        activeClusterStores = emptyList()
+                                        onClearAiSearch()
+                                        val firstLocalMatch = filteredStores.firstOrNull()
+                                        if (firstLocalMatch != null) {
+                                            onSelectStore(firstLocalMatch.store.id)
+                                            mapViewRef?.controller?.animateTo(
+                                                GeoPoint(
+                                                    firstLocalMatch.store.displayLat,
+                                                    firstLocalMatch.store.displayLng
+                                                )
+                                            )
+                                        } else {
+                                            onShowNotice("Bu nomdagi do'kon topilmadi. AI tugmasini bosib ko'ring.")
+                                        }
+                                    }
+                                }
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("map_search_input")
+                        )
+                    }
+                    if (searchQuery.isNotEmpty()) {
+                        IconButton(
+                            onClick = {
+                                searchQuery = ""
+                                onClearAiSearch()
+                            },
+                            modifier = Modifier.size(34.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Tozalash",
+                                tint = DokonColors.TextSecondary,
+                                modifier = Modifier.size(17.dp)
+                            )
+                        }
+                    }
+
+                    // Sparkle AI Search Button (Gemini 2.5 Flash)
+                    Surface(
+                        onClick = {
+                            keyboardController?.hide()
+                            if (searchQuery.isNotBlank() && !uiState.isAiSearching) {
+                                activeClusterStores = emptyList()
+                                onAiSearch(searchQuery)
+                            }
+                        },
+                        shape = CircleShape,
+                        color = if (searchQuery.isNotBlank() || uiState.isAiSearching) {
+                            DokonColors.SoftRoseTint
+                        } else {
+                            Color.Transparent
+                        },
                         modifier = Modifier
-                            .size(40.dp)
-                            .testTag("map_filters_sheet_button")
+                            .size(38.dp)
+                            .testTag("map_ai_search_button")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            if (uiState.isAiSearching) {
+                                CircularProgressIndicator(
+                                    strokeWidth = 2.dp,
+                                    color = DokonColors.BrandRose,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.AutoAwesome,
+                                    contentDescription = "AI aqlli qidiruv",
+                                    tint = if (searchQuery.isNotBlank()) DokonColors.BrandRose else DokonColors.TextSecondary,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Box(
+                        modifier = Modifier
+                            .size(1.dp, 22.dp)
+                            .background(DokonColors.CardBorder)
+                    )
+                    Spacer(modifier = Modifier.width(2.dp))
+                    Box(contentAlignment = Alignment.Center) {
+                        IconButton(
+                            onClick = { showFiltersSheet = true },
+                            modifier = Modifier
+                                .size(40.dp)
+                                .testTag("map_filters_sheet_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Tune,
+                                contentDescription = "Filtrlar va ko'rinish",
+                                tint = if (hasActiveMapFilters) DokonColors.BrandRose else DokonColors.TextPrimary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        if (hasActiveMapFilters) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(top = 7.dp, end = 7.dp)
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(DokonColors.BrandRose)
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Compact Floating "Shu hududda qidirish" Button OR Active Search Center Selector Pill
+            if (!isListMode && hasPannedToNewArea) {
+                Surface(
+                    onClick = {
+                        val center = mapViewRef?.mapCenter
+                        val targetLat = center?.latitude ?: cameraCenterLat
+                        val targetLng = center?.longitude ?: cameraCenterLng
+                        cameraCenterLat = targetLat
+                        cameraCenterLng = targetLng
+                        activeClusterStores = emptyList()
+                        onSelectSearchCenter(targetLat, targetLng, null)
+                    },
+                    shape = CircleShape,
+                    color = DokonColors.CardSurface,
+                    shadowElevation = 6.dp,
+                    border = BorderStroke(1.dp, DokonColors.BrandRose.copy(alpha = 0.42f)),
+                    modifier = Modifier
+                        .align(Alignment.CenterHorizontally)
+                        .height(42.dp)
+                        .testTag("map_search_this_area_button")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                    ) {
+                        if (uiState.isFetchingNearbyStores) {
+                            CircularProgressIndicator(
+                                strokeWidth = 2.dp,
+                                color = DokonColors.BrandRose,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.Search,
+                                contentDescription = null,
+                                tint = DokonColors.BrandRose,
+                                modifier = Modifier.size(17.dp)
+                            )
+                        }
+                        Text(
+                            text = "Shu hududda qidirish",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            color = DokonColors.TextPrimary,
+                            maxLines = 1
+                        )
+                    }
+                }
+            } else {
+                Surface(
+                    onClick = { showFiltersSheet = true },
+                    shape = CircleShape,
+                    color = DokonColors.CardSurface.copy(alpha = 0.94f),
+                    shadowElevation = 4.dp,
+                    border = BorderStroke(1.dp, DokonColors.CardBorder.copy(alpha = 0.75f)),
+                    modifier = Modifier
+                        .align(Alignment.CenterHorizontally)
+                        .height(34.dp)
+                        .testTag("map_active_area_pill")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Tune,
-                            contentDescription = "Filtrlar va ko'rinish",
-                            tint = if (hasActiveMapFilters) DokonColors.BrandRose else DokonColors.TextPrimary,
-                            modifier = Modifier.size(20.dp)
+                            imageVector = if (uiState.hasLiveGps && !uiState.isCustomSearchCenter) {
+                                Icons.Rounded.MyLocation
+                            } else {
+                                Icons.Rounded.LocationOn
+                            },
+                            contentDescription = "Qidiruv hududi",
+                            tint = DokonColors.BrandRose,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = "${uiState.searchCenterLabel.ifBlank { uiState.selectedDistrict }} · ${formatRadiusLabel(uiState.mapRadiusMeters)}",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = DokonColors.TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Icon(
+                            imageVector = Icons.Rounded.KeyboardArrowDown,
+                            contentDescription = null,
+                            tint = DokonColors.TextSecondary,
+                            modifier = Modifier.size(16.dp)
                         )
                     }
-                    if (hasActiveMapFilters) {
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                .padding(top = 7.dp, end = 7.dp)
-                                .size(8.dp)
-                                .clip(CircleShape)
-                                .background(DokonColors.BrandRose)
-                        )
-                    }
+                }
+            }
+
+            // Compact Floating AI Results Strip (1–5 real stores + 1-line AI Moslik Izohi)
+            AnimatedVisibility(
+                visible = uiState.aiSearchResult != null,
+                enter = fadeIn(),
+                exit = fadeOut()
+            ) {
+                uiState.aiSearchResult?.let { aiRes ->
+                    AiSearchResultsOverlayCard(
+                        result = aiRes,
+                        storeMetricsById = storeMetrics.associateBy { it.store.id },
+                        selectedStoreId = uiState.selectedMapStoreId,
+                        onSelectStore = { metric ->
+                            activeClusterStores = emptyList()
+                            onSelectStore(metric.store.id)
+                            mapViewRef?.controller?.animateTo(
+                                GeoPoint(metric.store.displayLat, metric.store.displayLng)
+                            )
+                        },
+                        onDismiss = onClearAiSearch
+                    )
                 }
             }
         }
@@ -649,6 +1035,25 @@ fun SmartMapScreen(
                 activeLens = uiState.activeMapLens,
                 activeMapFilter = uiState.activeMapFilter,
                 isFetchingNearby = uiState.isFetchingNearbyStores,
+                searchCenterLabel = uiState.searchCenterLabel.ifBlank { uiState.selectedDistrict },
+                hasLiveGps = uiState.hasLiveGps,
+                isCustomSearchCenter = uiState.isCustomSearchCenter,
+                onUseMyGpsCenter = {
+                    activeClusterStores = emptyList()
+                    locationPermLauncher.launch(
+                        arrayOf(
+                            Manifest.permission.ACCESS_FINE_LOCATION,
+                            Manifest.permission.ACCESS_COARSE_LOCATION
+                        )
+                    )
+                },
+                onSelectSearchArea = { lat, lng, label ->
+                    activeClusterStores = emptyList()
+                    cameraCenterLat = lat
+                    cameraCenterLng = lng
+                    onSelectSearchCenter(lat, lng, label)
+                    mapViewRef?.controller?.animateTo(GeoPoint(lat, lng))
+                },
                 onSelectRadius = { meters ->
                     activeClusterStores = emptyList()
                     onSelectRadius(meters)
@@ -665,8 +1070,8 @@ fun SmartMapScreen(
                 onSelectMapFilter = { filter -> onSelectFilter(filter) },
                 onRefreshNearby = {
                     val center = mapViewRef?.mapCenter
-                    val queryLat = center?.latitude ?: uiState.userLat
-                    val queryLng = center?.longitude ?: uiState.userLng
+                    val queryLat = center?.latitude ?: uiState.searchCenterLat
+                    val queryLng = center?.longitude ?: uiState.searchCenterLng
                     onRefreshNearbyStores(queryLat, queryLng)
                 },
                 onResetAll = {
@@ -1218,7 +1623,58 @@ fun SmartMapScreen(
             }
         }
 
-        // Right Floating Circular Controls: GPS Recenter + List/Map Toggle + Add Store (+)
+        // Left Floating Vertical Zoom (+ / −) Capsule
+        if (!isListMode) {
+            Surface(
+                shape = RoundedCornerShape(24.dp),
+                color = DokonColors.CardSurface,
+                shadowElevation = 5.dp,
+                border = BorderStroke(1.dp, DokonColors.CardBorder.copy(alpha = 0.7f)),
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .padding(start = 16.dp, bottom = 148.dp)
+                    .width(48.dp)
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    IconButton(
+                        onClick = { mapViewRef?.controller?.zoomIn() },
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("map_zoom_in_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Add,
+                            contentDescription = "Xaritani kattalashtirish",
+                            tint = DokonColors.JetBlack,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .width(26.dp)
+                            .height(1.dp)
+                            .background(DokonColors.CardBorder)
+                    )
+                    IconButton(
+                        onClick = { mapViewRef?.controller?.zoomOut() },
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("map_zoom_out_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Remove,
+                            contentDescription = "Xaritani kichiklashtirish",
+                            tint = DokonColors.JetBlack,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        // Right Floating Circular Controls: GPS Recenter + List/Map Toggle + Add Business
         Column(
             modifier = Modifier
                 .align(Alignment.CenterEnd)
@@ -1238,7 +1694,14 @@ fun SmartMapScreen(
                     shape = CircleShape,
                     color = DokonColors.CardSurface,
                     shadowElevation = 5.dp,
-                    border = BorderStroke(1.dp, DokonColors.CardBorder.copy(alpha = 0.7f)),
+                    border = BorderStroke(
+                        1.dp,
+                        if (uiState.hasLiveGps && !uiState.isCustomSearchCenter) {
+                            DokonColors.BrandRose.copy(alpha = 0.55f)
+                        } else {
+                            DokonColors.CardBorder.copy(alpha = 0.7f)
+                        }
+                    ),
                     modifier = Modifier
                         .size(48.dp)
                         .testTag("map_recenter_fab")
@@ -1246,8 +1709,12 @@ fun SmartMapScreen(
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = Icons.Rounded.MyLocation,
-                            contentDescription = "Mening joylashuvim",
-                            tint = DokonColors.JetBlack,
+                            contentDescription = "Mening GPS joylashuvim",
+                            tint = if (uiState.hasLiveGps && !uiState.isCustomSearchCenter) {
+                                DokonColors.BrandRose
+                            } else {
+                                DokonColors.JetBlack
+                            },
                             modifier = Modifier.size(21.dp)
                         )
                     }
@@ -1307,10 +1774,10 @@ fun SmartMapScreen(
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
-                        imageVector = Icons.Rounded.Add,
+                        imageVector = Icons.Rounded.AddBusiness,
                         contentDescription = "Yangi do'kon qo'shish",
                         tint = DokonColors.BrandRose,
-                        modifier = Modifier.size(23.dp)
+                        modifier = Modifier.size(22.dp)
                     )
                 }
             }
@@ -1361,7 +1828,9 @@ fun SmartMapScreen(
                     activeMapFilter = uiState.activeMapFilter,
                     onOpenStoreProfile = { onOpenStoreProfile(metric.store.id) },
                     onReportIssue = { onReportStoreIssue(metric.store.id) },
-                    onDismiss = { onSelectStore(null) }
+                    onDismiss = { onSelectStore(null) },
+                    realDeals = activeRealDealsByStore[metric.store.id].orEmpty(),
+                    aiMatchReason = aiMatchByStoreId[metric.store.id]?.reason
                 )
             }
         }
@@ -1413,14 +1882,157 @@ fun SmartMapScreen(
 }
 
 @Composable
+private fun AiSearchResultsOverlayCard(
+    result: AiMapSearchResult,
+    storeMetricsById: Map<String, StoreComputedMetrics>,
+    selectedStoreId: String?,
+    onSelectStore: (StoreComputedMetrics) -> Unit,
+    onDismiss: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = DokonColors.CardSurface.copy(alpha = 0.97f),
+        shadowElevation = 6.dp,
+        border = BorderStroke(1.dp, DokonColors.SoftRoseBorder),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("map_ai_results_card")
+    ) {
+        Column(
+            modifier = Modifier.padding(vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.AutoAwesome,
+                        contentDescription = null,
+                        tint = DokonColors.BrandRose,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = if (result.isSuccess && result.matches.isNotEmpty()) {
+                            "AI Tavsiya · ${result.matches.size} ta mos do'kon"
+                        } else if (result.isSuccess) {
+                            "AI Qidiruv"
+                        } else {
+                            "AI Qidiruv xatosi"
+                        },
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
+                        color = DokonColors.TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier
+                        .size(28.dp)
+                        .testTag("map_ai_results_close_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "AI natijasini yopish",
+                        tint = DokonColors.TextSecondary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+
+            val summaryText = if (result.isSuccess) result.summary else result.errorMessage.orEmpty()
+            if (summaryText.isNotBlank()) {
+                Text(
+                    text = summaryText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (result.isSuccess) DokonColors.TextSecondary else DokonColors.DangerRedDark,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 14.dp)
+                )
+            }
+
+            if (result.isSuccess && result.matches.isNotEmpty()) {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(result.matches, key = { it.storeId }) { match ->
+                        val metric = storeMetricsById[match.storeId] ?: return@items
+                        val isSelected = selectedStoreId == match.storeId
+                        Surface(
+                            onClick = { onSelectStore(metric) },
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (isSelected) DokonColors.JetBlack else DokonColors.CanvasBackground,
+                            border = BorderStroke(
+                                1.dp,
+                                if (isSelected) DokonColors.BrandRose else DokonColors.CardBorder
+                            ),
+                            modifier = Modifier
+                                .width(228.dp)
+                                .testTag("ai_match_card_${match.storeId}")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = "#${match.rank} ${metric.store.name}",
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.ExtraBold),
+                                        color = if (isSelected) Color.White else DokonColors.TextPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = formatDistance(metric.distanceMeters),
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = if (isSelected) DokonColors.SoftCoral else DokonColors.TextSecondary
+                                    )
+                                }
+                                Text(
+                                    text = match.reason,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (isSelected) Color.White.copy(alpha = 0.88f) else DokonColors.TextSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun StoreListRowCard(
     metric: StoreComputedMetrics,
     activeLens: MapLens,
     cheapestBasketPrice: Int,
     isCartFilter: Boolean,
+    realDeals: List<RealDeal> = emptyList(),
+    aiMatchReason: String? = null,
     onClick: () -> Unit
 ) {
     val lensVisual = resolveLensVisual(activeLens, metric, cheapestBasketPrice)
+    val bestRealPct = realDeals.maxOfOrNull { it.effectiveDiscountPercent } ?: 0
     CrispCard(
         cornerRadius = 18.dp,
         onClick = onClick
@@ -1455,23 +2067,42 @@ private fun StoreListRowCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Spacer(modifier = Modifier.height(4.dp))
-                StatusPill(
-                    text = "${activeLens.titleUz}: ${lensVisual.cardLabelText}",
-                    backgroundColor = lensVisual.containerColor,
-                    contentColor = lensVisual.contentColor
-                )
+                if (!aiMatchReason.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = aiMatchReason,
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = DokonColors.BrandRose,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                } else {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    StatusPill(
+                        text = lensVisual.cardLabelText,
+                        backgroundColor = lensVisual.containerColor,
+                        contentColor = lensVisual.contentColor
+                    )
+                }
             }
             Spacer(modifier = Modifier.width(8.dp))
             Column(horizontalAlignment = Alignment.End) {
-                Text(
-                    text = if (isCartFilter) formatSom(metric.cartTotalUzs) else formatShortSom(metric.cartTotalUzs),
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
-                    color = DokonColors.TextPrimary,
-                    maxLines = 1,
-                    softWrap = false
-                )
-                if (metric.overdueAlertsCount > 0) {
+                if (realDeals.isNotEmpty()) {
+                    StatusPill(
+                        text = if (bestRealPct > 0) "-$bestRealPct%" else "${realDeals.size} chegirma",
+                        backgroundColor = DokonColors.BrandRose,
+                        contentColor = Color.White
+                    )
+                } else if (FeatureFlags.ENABLE_SMART_BASKET && metric.cartTotalUzs > 0) {
+                    Text(
+                        text = if (isCartFilter) formatSom(metric.cartTotalUzs) else formatShortSom(metric.cartTotalUzs),
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
+                        color = DokonColors.TextPrimary,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+                if (FeatureFlags.ENABLE_COMPLAINTS && metric.overdueAlertsCount > 0) {
                     Spacer(modifier = Modifier.height(4.dp))
                     StatusPill(
                         text = "${metric.overdueAlertsCount} shikoyat",
@@ -1677,6 +2308,28 @@ private fun createUserDotDrawable(context: Context): BitmapDrawable {
     canvas.drawCircle(
         c, c, 5.5f * density,
         Paint(Paint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.parseColor("#E11D48") }
+    )
+    return BitmapDrawable(context.resources, bitmap)
+}
+
+private fun createLiveGpsDotDrawable(context: Context): BitmapDrawable {
+    val density = context.resources.displayMetrics.density
+    val size = (28f * density).toInt()
+    val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bitmap)
+    val c = size / 2f
+
+    canvas.drawCircle(
+        c, c, c,
+        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.parseColor("#332563EB") }
+    )
+    canvas.drawCircle(
+        c, c, 8f * density,
+        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.WHITE }
+    )
+    canvas.drawCircle(
+        c, c, 5.5f * density,
+        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.parseColor("#2563EB") }
     )
     return BitmapDrawable(context.resources, bitmap)
 }

@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import uz.dokontop.app.FeatureFlags
 import uz.dokontop.app.ui.components.ProductVisualType
 import uz.dokontop.app.ui.theme.formatSom
 import java.text.SimpleDateFormat
@@ -34,15 +35,54 @@ class DokonTopViewModel(application: Application) : AndroidViewModel(application
 
     private var lastFetchedLat: Double? = null
     private var lastFetchedLng: Double? = null
+    private var aiSearchJob: Job? = null
+
+    private val isPureRealMode: Boolean
+        get() = !FeatureFlags.ENABLE_SMART_BASKET &&
+            !FeatureFlags.ENABLE_BUDGET_AND_RECEIPTS &&
+            !FeatureFlags.ENABLE_NASIYA &&
+            !FeatureFlags.ENABLE_FAMILY_BASKET &&
+            !FeatureFlags.ENABLE_BUSINESS_DASHBOARD &&
+            !FeatureFlags.ENABLE_COMPLAINTS
 
     init {
-        loadCachedState()
-        startCountdownTicker()
+        if (isPureRealMode) {
+            refreshNearbyStores(silent = true)
+            refreshRealDeals(silent = true)
+        } else {
+            loadCachedState()
+            startCountdownTicker()
+        }
     }
 
     private fun createInitialState(): DokonTopUiState {
         val now = System.currentTimeMillis() / 1000L
         val hhmm = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
+        if (isPureRealMode) {
+            return DokonTopUiState(
+                lastCacheTime = hhmm,
+                nowEpochSec = now,
+                stores = emptyList(),
+                products = emptyList(),
+                alerts = emptyList(),
+                promotions = emptyList(),
+                expiryDeals = emptyList(),
+                dealReservations = emptyList(),
+                nasiyaRecords = emptyList(),
+                scannedReceipts = emptyList(),
+                watchedProductIds = emptySet(),
+                smartNotifications = emptyList(),
+                dehqonMarkets = emptyList(),
+                cartItems = emptyList(),
+                favoriteProductIds = emptySet(),
+                priceAlerts = emptyList(),
+                familyMembers = emptyList(),
+                silentPrompt = null,
+                selectedMapStoreId = null,
+                realDeals = emptyList(),
+                realDealReservations = emptyList()
+            )
+        }
         val initialReceipts = SampleData.initialScannedReceipts
         val totalSpent = initialReceipts.sumOf { it.totalAmount }
         val totalSaved = initialReceipts.sumOf { it.savedAmount }
@@ -152,17 +192,38 @@ class DokonTopViewModel(application: Application) : AndroidViewModel(application
         val productMap = state.products.associateBy { it.id }
 
         val rawMetrics = state.stores.map { store ->
-            val storeAlerts = state.alerts.filter { it.storeId == store.id }
+            val storeAlerts = if (FeatureFlags.ENABLE_COMPLAINTS) {
+                state.alerts.filter { it.storeId == store.id }
+            } else {
+                emptyList()
+            }
             val overdueCount = storeAlerts.count { it.status == AlertStatus.PUBLIC_OVERDUE }
             val resolvedRecentCount = storeAlerts.count {
                 it.status == AlertStatus.RESOLVED_IN_24H || it.status == AlertStatus.RESOLVED_AFTER_24H
             }
             val totalPenalty = storeAlerts.sumOf { it.penaltyApplied }
-            val effectiveQuality = (store.baseQualityRating - totalPenalty).coerceIn(1.0, 5.0)
-            val effectivePrice = store.basePriceRating.coerceIn(1.0, 5.0)
-            val distance = haversineMeters(state.userLat, state.userLng, store.displayLat, store.displayLng)
+            val hasRealQuality = store.baseQualityRating > 0.0
+            val hasRealPrice = store.basePriceRating > 0.0
+            val effectiveQuality = if (hasRealQuality) {
+                (store.baseQualityRating - totalPenalty).coerceIn(1.0, 5.0)
+            } else {
+                0.0
+            }
+            val effectivePrice = if (hasRealPrice) {
+                store.basePriceRating.coerceIn(1.0, 5.0)
+            } else {
+                0.0
+            }
+            val distance = haversineMeters(
+                state.searchCenterLat,
+                state.searchCenterLng,
+                store.displayLat,
+                store.displayLng
+            )
 
-            val cartTotal = if (checkedCart.isEmpty()) {
+            val cartTotal = if (!FeatureFlags.ENABLE_SMART_BASKET || state.products.isEmpty()) {
+                0
+            } else if (checkedCart.isEmpty()) {
                 state.products.take(5).sumOf { it.priceByStore[store.id] ?: it.avgPriceUzs }
             } else {
                 checkedCart.sumOf { item ->
@@ -173,8 +234,8 @@ class DokonTopViewModel(application: Application) : AndroidViewModel(application
             }
 
             val tier = when {
-                overdueCount > 0 || effectiveQuality < 3.5 -> StoreTier.RED
-                effectiveQuality >= 4.5 -> StoreTier.GREEN
+                overdueCount > 0 || (hasRealQuality && effectiveQuality < 3.5) -> StoreTier.RED
+                (hasRealQuality && effectiveQuality >= 4.5) || store.isPartner -> StoreTier.GREEN
                 else -> StoreTier.AMBER
             }
 
@@ -182,7 +243,11 @@ class DokonTopViewModel(application: Application) : AndroidViewModel(application
                 it.alertType == AlertType.NO_RECEIPT &&
                     (it.status == AlertStatus.PUBLIC_OVERDUE || it.status == AlertStatus.PRIVATE_24H)
             }
-            val honestReceiptCompliant = overdueCount == 0 && noReceiptViolations == 0 && effectiveQuality >= 4.4
+            val honestReceiptCompliant = if (isPureRealMode) {
+                store.hasVerifiedReceiptBadge
+            } else {
+                overdueCount == 0 && noReceiptViolations == 0 && effectiveQuality >= 4.4
+            }
 
             StoreComputedMetrics(
                 store = store,
@@ -198,31 +263,38 @@ class DokonTopViewModel(application: Application) : AndroidViewModel(application
             )
         }
 
-        val bestQualityId = rawMetrics
+        val ratedMetrics = rawMetrics.filter { it.effectiveQualityRating > 0.0 && it.store.qualityVotesCount > 0 }
+        val bestQualityId = ratedMetrics
             .filter { it.overdueAlertsCount == 0 }
             .maxByOrNull { it.effectiveQualityRating * 10 + it.store.fastControlCount * 0.1 }
             ?.store?.id
 
-        val cheapestId = rawMetrics
-            .filter { !it.store.hasFakeDiscountFlag }
-            .minByOrNull { it.cartTotalUzs }
-            ?.store?.id
+        val cheapestId = if (FeatureFlags.ENABLE_SMART_BASKET) {
+            rawMetrics
+                .filter { !it.store.hasFakeDiscountFlag && it.cartTotalUzs > 0 }
+                .minByOrNull { it.cartTotalUzs }
+                ?.store?.id
+        } else {
+            null
+        }
 
-        val bestOverallId = rawMetrics
-            .filter { it.overdueAlertsCount == 0 }
+        val bestOverallId = ratedMetrics
+            .filter { it.overdueAlertsCount == 0 && it.effectivePriceRating > 0.0 }
             .maxByOrNull { it.effectiveQualityRating + it.effectivePriceRating }
             ?.store?.id
 
         return rawMetrics.map { m ->
             val noms = buildList {
-                if (m.store.id == bestQualityId || (m.effectiveQualityRating >= 4.7 && m.overdueAlertsCount == 0)) {
-                    add(StoreNomination.ENG_SIFATLI)
+                if (m.effectiveQualityRating > 0.0 && m.store.qualityVotesCount > 0) {
+                    if (m.store.id == bestQualityId || (m.effectiveQualityRating >= 4.7 && m.overdueAlertsCount == 0)) {
+                        add(StoreNomination.ENG_SIFATLI)
+                    }
+                    if (m.store.id == bestOverallId || (m.effectiveQualityRating >= 4.6 && m.effectivePriceRating >= 4.6 && m.overdueAlertsCount == 0)) {
+                        add(StoreNomination.ENG_YAXSHI)
+                    }
                 }
-                if (m.store.id == cheapestId || (m.effectivePriceRating >= 4.7 && !m.store.hasFakeDiscountFlag)) {
+                if (cheapestId != null && (m.store.id == cheapestId || (m.effectivePriceRating >= 4.7 && !m.store.hasFakeDiscountFlag))) {
                     add(StoreNomination.ENG_ARZON)
-                }
-                if (m.store.id == bestOverallId || (m.effectiveQualityRating >= 4.6 && m.effectivePriceRating >= 4.6 && m.overdueAlertsCount == 0)) {
-                    add(StoreNomination.ENG_YAXSHI)
                 }
             }.distinct()
             m.copy(nominations = noms)
@@ -302,37 +374,80 @@ class DokonTopViewModel(application: Application) : AndroidViewModel(application
 
     // ---------- LOCATION, OVERPASS NEARBY STORES & MODE ----------
 
-    fun updateUserLocation(lat: Double, lng: Double, isLiveGps: Boolean) {
+    fun updateUserLocation(
+        lat: Double,
+        lng: Double,
+        isLiveGps: Boolean,
+        forceRecenterToGps: Boolean = false
+    ) {
         val areaLabel = inferUzbekistanAreaLabel(lat, lng)
-        val shouldFetch = lastFetchedLat == null || lastFetchedLng == null ||
+        val shouldFollowGps = forceRecenterToGps || !_uiState.value.isCustomSearchCenter
+        val shouldFetch = forceRecenterToGps || lastFetchedLat == null || lastFetchedLng == null ||
             haversineMeters(lastFetchedLat!!, lastFetchedLng!!, lat, lng) > 1200
 
-        _uiState.update {
-            it.copy(
+        _uiState.update { current ->
+            current.copy(
                 userLat = lat,
                 userLng = lng,
                 hasLiveGps = isLiveGps,
-                selectedDistrict = if (isLiveGps) areaLabel else it.selectedDistrict
+                searchCenterLat = if (shouldFollowGps) lat else current.searchCenterLat,
+                searchCenterLng = if (shouldFollowGps) lng else current.searchCenterLng,
+                searchCenterLabel = if (shouldFollowGps) {
+                    if (isLiveGps) "Mening GPS · $areaLabel" else areaLabel
+                } else {
+                    current.searchCenterLabel
+                },
+                isCustomSearchCenter = if (shouldFollowGps) false else current.isCustomSearchCenter,
+                selectedDistrict = if (shouldFollowGps && isLiveGps) areaLabel else current.selectedDistrict
             )
         }
-        if (isLiveGps && shouldFetch) {
-            refreshNearbyStores(lat, lng, silent = true)
+        if (isLiveGps && shouldFollowGps && shouldFetch) {
+            refreshNearbyStores(
+                lat = lat,
+                lng = lng,
+                silent = !forceRecenterToGps,
+                customLabel = "Mening GPS · $areaLabel",
+                isCustomCenter = false
+            )
         }
+    }
+
+    fun selectCustomSearchCenter(lat: Double, lng: Double, label: String? = null) {
+        val resolvedLabel = label?.trim()?.takeIf { it.isNotBlank() } ?: inferUzbekistanAreaLabel(lat, lng)
+        refreshNearbyStores(
+            lat = lat,
+            lng = lng,
+            silent = false,
+            customLabel = resolvedLabel,
+            isCustomCenter = true
+        )
+    }
+
+    fun showNotice(message: String) {
+        if (message.isBlank()) return
+        _uiState.update { it.copy(snackbarMessage = message) }
     }
 
     private var nearbyStoresJob: Job? = null
 
     fun refreshNearbyStores(
-        lat: Double = _uiState.value.userLat,
-        lng: Double = _uiState.value.userLng,
+        lat: Double = _uiState.value.searchCenterLat,
+        lng: Double = _uiState.value.searchCenterLng,
         silent: Boolean = false,
         radiusMeters: Int = _uiState.value.mapRadiusMeters,
-        searchQuery: String? = null
+        searchQuery: String? = null,
+        customLabel: String? = null,
+        isCustomCenter: Boolean? = null
     ) {
         nearbyStoresJob?.cancel()
+        val prevCenterLat = _uiState.value.searchCenterLat
+        val prevCenterLng = _uiState.value.searchCenterLng
+        val movedToNewArea = exactDistanceMeters(prevCenterLat, prevCenterLng, lat, lng) > 50
         lastFetchedLat = lat
         lastFetchedLng = lng
         val areaLabel = inferUzbekistanAreaLabel(lat, lng)
+        val displayLabel = customLabel?.trim()?.takeIf { it.isNotBlank() }
+            ?: if (movedToNewArea) areaLabel else _uiState.value.searchCenterLabel.ifBlank { areaLabel }
         val filterTypes = _uiState.value.selectedStoreTypes.takeIf { it.isNotEmpty() }?.toList()
         val sortBy = when (_uiState.value.activeMapFilter) {
             MapFilter.ENG_SIFATLI -> "quality"
@@ -341,14 +456,25 @@ class DokonTopViewModel(application: Application) : AndroidViewModel(application
         }
 
         nearbyStoresJob = viewModelScope.launch {
-            _uiState.update { it.copy(isFetchingNearbyStores = true) }
+            _uiState.update { current ->
+                current.copy(
+                    isFetchingNearbyStores = true,
+                    searchCenterLat = lat,
+                    searchCenterLng = lng,
+                    searchCenterLabel = displayLabel,
+                    isCustomSearchCenter = isCustomCenter ?: (current.isCustomSearchCenter || movedToNewArea),
+                    selectedDistrict = displayLabel,
+                    aiSearchResult = if (movedToNewArea) null else current.aiSearchResult,
+                    selectedMapStoreId = if (movedToNewArea) null else current.selectedMapStoreId
+                )
+            }
 
-            val (approvedSupabaseStores, overpassResult) = coroutineScope {
+            val (approvedSupabaseStores, overpassResult, realDealsResult) = coroutineScope {
                 val supabaseDeferred = async {
                     val primarySupabase = SupabaseStoreService.searchNearbyStores(
                         lat = lat,
                         lng = lng,
-                        areaLabel = areaLabel,
+                        areaLabel = displayLabel,
                         radiusMeters = radiusMeters,
                         searchQuery = searchQuery,
                         filterTypes = filterTypes,
@@ -360,7 +486,7 @@ class DokonTopViewModel(application: Application) : AndroidViewModel(application
                         SupabaseStoreService.getNearbyStores(
                             lat = lat,
                             lng = lng,
-                            areaLabel = areaLabel,
+                            areaLabel = displayLabel,
                             radiusMeters = radiusMeters
                         )
                     }
@@ -374,11 +500,18 @@ class DokonTopViewModel(application: Application) : AndroidViewModel(application
                     OverpassStoreService.fetchNearbyStores(
                         lat = lat,
                         lng = lng,
-                        areaLabel = areaLabel,
+                        areaLabel = displayLabel,
                         radiusMeters = radiusMeters
                     )
                 }
-                supabaseDeferred.await() to overpassDeferred.await()
+                val dealsDeferred = async {
+                    if (FeatureFlags.ENABLE_REAL_DEALS) {
+                        SupabaseStoreService.fetchActiveRealDeals()
+                    } else {
+                        SupabaseDealsFetchResult(emptyList(), true)
+                    }
+                }
+                Triple(supabaseDeferred.await(), overpassDeferred.await(), dealsDeferred.await())
             }
 
             val supabaseStores = approvedSupabaseStores
@@ -388,66 +521,211 @@ class DokonTopViewModel(application: Application) : AndroidViewModel(application
             val fetchedStores = supabaseStores + uniqueOsmStores
 
             _uiState.update { state ->
-                val activeAlertStoreIds = state.alerts.map { it.storeId }.toSet() +
-                    state.expiryDeals.map { it.storeId }.toSet() +
-                    state.activeBusinessStoreId
-                val preservedCore = state.stores.filter { it.id in activeAlertStoreIds }
-                val fetchedIds = fetchedStores.map { it.id }.toSet()
-                val mergedStores = fetchedStores + preservedCore.filter { core ->
-                    core.id !in fetchedIds && fetchedStores.none { fetched -> isDuplicateStore(fetched, core) }
-                }
-                val hydratedProducts = hydrateProductsForStores(state.products, fetchedStores)
-                val closestId = fetchedStores.firstOrNull()?.id ?: state.selectedMapStoreId
-
-                val updatedDeals = if (fetchedStores.isNotEmpty() && state.expiryDeals.none { it.storeId in fetchedIds }) {
-                    val nearestStore = fetchedStores.first()
-                    val milk = hydratedProducts.firstOrNull { it.id == "musaffo_milk" }
-                    val origPrice = milk?.priceByStore?.get(nearestStore.id) ?: 12_000
-                    val discPrice = (((origPrice * 0.60).roundToInt() + 50) / 100) * 100
-                    val localDeal = ExpiryDeal(
-                        id = "deal_local_${nearestStore.id}",
-                        storeId = nearestStore.id,
-                        storeName = nearestStore.fullTitle,
-                        productId = milk?.id ?: "musaffo_milk",
-                        productName = milk?.name ?: "Sut Musaffo 3.2%",
-                        category = ProductCategory.SUT,
-                        visualType = ProductVisualType.MILK,
-                        unit = milk?.unitLabel ?: "1L",
-                        originalPrice = origPrice,
-                        discountPrice = discPrice,
-                        discountPercent = 40,
-                        daysLeft = 3,
-                        expiryDateLabel = computeExpiryDateLabel(3),
-                        totalQty = 10,
-                        remainingQty = 7,
-                        viewsCount = 54,
-                        reservedCount = 3,
-                        isActive = true,
-                        isExpirySoon = true
-                    )
-                    listOf(localDeal) + state.expiryDeals
+                val mergedStores = if (isPureRealMode) {
+                    fetchedStores
                 } else {
-                    state.expiryDeals
+                    val activeAlertStoreIds = state.alerts.map { it.storeId }.toSet() +
+                        state.expiryDeals.map { it.storeId }.toSet() +
+                        state.activeBusinessStoreId
+                    val preservedCore = state.stores.filter { it.id in activeAlertStoreIds }
+                    val fetchedIds = fetchedStores.map { it.id }.toSet()
+                    fetchedStores + preservedCore.filter { core ->
+                        core.id !in fetchedIds && fetchedStores.none { fetched -> isDuplicateStore(fetched, core) }
+                    }
+                }
+
+                val hydratedProducts = if (isPureRealMode) {
+                    emptyList()
+                } else {
+                    hydrateProductsForStores(state.products, fetchedStores)
+                }
+
+                val selectedStillExists = state.selectedMapStoreId != null &&
+                    mergedStores.any { it.id == state.selectedMapStoreId }
+                val nextSelectedId = if (selectedStillExists) state.selectedMapStoreId else null
+
+                val updatedRealDeals = if (realDealsResult.isSuccess) {
+                    enrichRealDealsWithStoreNames(realDealsResult.deals, mergedStores)
+                } else {
+                    state.realDeals
                 }
 
                 val notice = when {
                     silent -> null
-                    supabaseStores.isNotEmpty() -> "Bazadan ${supabaseStores.size} ta, jami ${fetchedStores.size} ta do'kon topildi ($areaLabel)"
-                    overpassResult.isFromLiveOsm -> "Yaqin atrofda ${fetchedStores.size} ta do'kon topildi ($areaLabel)"
-                    else -> "Oflayn rejim: joylashuvingiz yaqinida ${fetchedStores.size} ta do'kon ko'rsatildi"
+                    fetchedStores.isEmpty() -> "Tanlangan radiusda real do'kon topilmadi ($displayLabel)"
+                    supabaseStores.isNotEmpty() -> "Bazadan ${supabaseStores.size} ta, jami ${fetchedStores.size} ta do'kon topildi ($displayLabel)"
+                    overpassResult.isFromLiveOsm -> "Yaqin atrofda ${fetchedStores.size} ta real do'kon topildi ($displayLabel)"
+                    else -> "Tarmoq orqali do'konlarni yuklab bo'lmadi"
                 }
 
                 state.copy(
                     isFetchingNearbyStores = false,
-                    selectedDistrict = areaLabel,
+                    selectedDistrict = displayLabel,
+                    searchCenterLabel = displayLabel,
                     stores = mergedStores,
                     products = hydratedProducts,
-                    expiryDeals = updatedDeals,
-                    selectedMapStoreId = closestId,
+                    realDeals = updatedRealDeals,
+                    selectedMapStoreId = nextSelectedId,
                     snackbarMessage = notice ?: state.snackbarMessage
                 )
             }
         }
+    }
+
+    // ---------- REAL SUPABASE DEALS, RESERVATIONS & GEMINI AI SEARCH ----------
+
+    private fun enrichRealDealsWithStoreNames(deals: List<RealDeal>, stores: List<Store>): List<RealDeal> {
+        if (deals.isEmpty()) return emptyList()
+        val storeMap = stores.associateBy { it.id }
+        return deals.map { deal ->
+            val storeName = deal.storeName.ifBlank { storeMap[deal.storeId]?.fullTitle.orEmpty() }
+            if (storeName != deal.storeName) deal.copy(storeName = storeName) else deal
+        }
+    }
+
+    fun refreshRealDeals(storeId: String? = null, silent: Boolean = false) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isFetchingRealDeals = true) }
+            val result = SupabaseStoreService.fetchActiveRealDeals(storeId = storeId)
+            _uiState.update { state ->
+                if (result.isSuccess) {
+                    val enriched = enrichRealDealsWithStoreNames(result.deals, state.stores)
+                    val merged = if (storeId == null) {
+                        enriched
+                    } else {
+                        state.realDeals.filterNot { it.storeId == storeId } + enriched
+                    }
+                    state.copy(
+                        isFetchingRealDeals = false,
+                        realDeals = merged,
+                        snackbarMessage = if (!silent && merged.isEmpty()) {
+                            "Hozircha faol chegirma yo'q"
+                        } else {
+                            state.snackbarMessage
+                        }
+                    )
+                } else {
+                    state.copy(
+                        isFetchingRealDeals = false,
+                        snackbarMessage = if (!silent) {
+                            result.errorMessage ?: "Chegirmalarni yuklashda xatolik"
+                        } else {
+                            state.snackbarMessage
+                        }
+                    )
+                }
+            }
+        }
+    }
+
+    fun reserveRealDeal(
+        deal: RealDeal,
+        buyerPhone: String,
+        quantity: Int,
+        onResult: (SupabaseReservationResult) -> Unit
+    ) {
+        viewModelScope.launch {
+            val currentStore = _uiState.value.stores.firstOrNull { it.id == deal.storeId }
+            val res = SupabaseStoreService.reserveRealDeal(
+                deal = deal,
+                store = currentStore,
+                buyerPhone = buyerPhone,
+                quantity = quantity
+            )
+            if (res.isSuccess && res.reservation != null) {
+                val created = res.reservation
+                _uiState.update { state ->
+                    val updatedDeals = state.realDeals.mapNotNull { d ->
+                        if (d.id == deal.id) {
+                            val nextQty = (d.quantityLeft - created.quantity).coerceAtLeast(0)
+                            if (nextQty <= 0) null else d.copy(quantityLeft = nextQty)
+                        } else {
+                            d
+                        }
+                    }
+                    val notifSuffix = when (res.notificationChannel) {
+                        "telegram" -> " · Do'konga Telegram xabar yuborildi"
+                        "sms" -> " · Do'konga SMS xabar yuborildi"
+                        else -> ""
+                    }
+                    state.copy(
+                        realDeals = updatedDeals,
+                        realDealReservations = listOf(created) + state.realDealReservations,
+                        snackbarMessage = "Band qilindi! Kod: ${created.reservationCode}$notifSuffix"
+                    )
+                }
+            } else {
+                _uiState.update { state ->
+                    state.copy(snackbarMessage = res.errorMessage ?: "Band qilishda xatolik yuz berdi")
+                }
+            }
+            onResult(res)
+        }
+    }
+
+    fun runAiMapSearch(query: String) {
+        val clean = query.trim()
+        if (clean.isBlank()) {
+            clearAiSearchResult()
+            return
+        }
+        aiSearchJob?.cancel()
+        aiSearchJob = viewModelScope.launch {
+            _uiState.update { it.copy(isAiSearching = true) }
+
+            val state = _uiState.value
+            val allMetrics = computeStoreMetrics(state)
+            val inRadius = allMetrics.filter { it.distanceMeters <= state.mapRadiusMeters }
+            val candidates = if (state.selectedStoreTypes.isEmpty()) {
+                inRadius
+            } else {
+                inRadius.filter { it.store.normalizedTypeCode in state.selectedStoreTypes }
+            }
+
+            val aiResult = GeminiAiService.searchNearbyStoresWithAi(
+                userQuery = clean,
+                storesInRadius = candidates,
+                activeRealDeals = state.realDeals,
+                radiusMeters = state.mapRadiusMeters,
+                areaLabel = state.selectedDistrict
+            )
+
+            _uiState.update { current ->
+                val topStoreId = aiResult.matches.firstOrNull()?.storeId
+                current.copy(
+                    isAiSearching = false,
+                    aiSearchResult = aiResult,
+                    selectedMapStoreId = if (aiResult.isSuccess && topStoreId != null) {
+                        topStoreId
+                    } else {
+                        current.selectedMapStoreId
+                    },
+                    snackbarMessage = if (!aiResult.isSuccess) {
+                        aiResult.errorMessage ?: "AI qidiruvda xatolik"
+                    } else {
+                        current.snackbarMessage
+                    }
+                )
+            }
+
+            // Persist real AI search signal to Supabase `ai_search_signals` (source_platform = "android")
+            if (aiResult.isSuccess) {
+                SupabaseStoreService.logAiSearchSignal(
+                    query = clean,
+                    userLat = state.searchCenterLat,
+                    userLng = state.searchCenterLng,
+                    radiusMeters = state.mapRadiusMeters,
+                    areaLabel = state.selectedDistrict,
+                    matchedStoreIds = aiResult.matches.map { it.storeId },
+                    aiSummary = aiResult.summary
+                )
+            }
+        }
+    }
+
+    fun clearAiSearchResult() {
+        aiSearchJob?.cancel()
+        _uiState.update { it.copy(isAiSearching = false, aiSearchResult = null) }
     }
 
     private fun isDuplicateStore(primary: Store, candidate: Store): Boolean {
@@ -557,7 +835,9 @@ class DokonTopViewModel(application: Application) : AndroidViewModel(application
             it.copy(
                 selectedDistrict = district,
                 userLat = coords.first,
-                userLng = coords.second
+                userLng = coords.second,
+                searchCenterLat = coords.first,
+                searchCenterLng = coords.second
             )
         }
         persistAsync()

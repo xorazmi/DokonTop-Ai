@@ -77,7 +77,7 @@ object OverpassStoreService {
         }
 
         OverpassFetchResult(
-            stores = buildOfflineFallbackStores(lat, lng, areaLabel),
+            stores = emptyList(),
             isFromLiveOsm = false
         )
     }
@@ -114,26 +114,14 @@ object OverpassStoreService {
             if (!seenKeys.add(dedupKey)) continue
 
             val street = tags.optString("addr:street").trim()
-            val branch = street.ifBlank { areaLabel.substringAfter("·").trim().ifBlank { "Yaqin filial" } }
+            val houseNumber = tags.optString("addr:housenumber").trim()
+            val fullAddress = listOf(street, houseNumber).filter { it.isNotBlank() }.joinToString(" ")
+            val branch = fullAddress.ifBlank { areaLabel.substringAfter("·").trim().ifBlank { "" } }
             val shopKind = tags.optString("shop", "").trim().lowercase()
             val classifiedType = StoreType.fromOsmShopTag(shopKind, rawName)
 
-            val seed = abs((rawName + idNum).hashCode())
-            val baseQuality = when {
-                rawName.contains("havas", true) || rawName.contains("korzinka", true) -> 4.6 + (seed % 3) * 0.1
-                rawName.contains("baraka", true) || rawName.contains("makro", true) || rawName.contains("bi1", true) -> 4.5 + (seed % 3) * 0.1
-                else -> 4.2 + (seed % 6) * 0.1
-            }.coerceAtMost(4.9)
-
-            val basePrice = when {
-                rawName.contains("havas", true) || rawName.contains("bi1", true) -> 4.6 + (seed % 2) * 0.1
-                rawName.contains("baraka", true) || rawName.contains("makro", true) -> 4.4 + (seed % 3) * 0.1
-                rawName.contains("korzinka", true) -> 4.2 + (seed % 2) * 0.1
-                else -> 4.1 + (seed % 6) * 0.1
-            }.coerceAtMost(4.8)
-
-            val hours = tags.optString("opening_hours").ifBlank { "08:00 – 23:00" }
-            val phone = tags.optString("phone").ifBlank { "+998 71 200-${10 + (seed % 89)}-${10 + ((seed / 7) % 89)}" }
+            val hours = tags.optString("opening_hours").trim()
+            val phone = tags.optString("phone").ifBlank { tags.optString("contact:phone") }.trim()
 
             results.add(
                 Store(
@@ -143,18 +131,19 @@ object OverpassStoreService {
                     district = areaLabel,
                     lat = elLat,
                     lng = elLng,
-                    baseQualityRating = (baseQuality * 10.0).roundToInt() / 10.0,
-                    basePriceRating = (basePrice * 10.0).roundToInt() / 10.0,
-                    qualityVotesCount = 45 + (seed % 160),
-                    priceVotesCount = 40 + (seed % 150),
-                    fastControlCount = 2 + (seed % 8),
+                    baseQualityRating = 0.0,
+                    basePriceRating = 0.0,
+                    qualityVotesCount = 0,
+                    priceVotesCount = 0,
+                    fastControlCount = 0,
                     hasFakeDiscountFlag = false,
                     storeType = classifiedType.labelUz,
                     storeTypeCode = classifiedType.code,
+                    address = fullAddress,
                     workingHours = hours,
                     phone = phone,
                     isOpen = true,
-                    avgResponseHours = (1.5 + (seed % 18) * 0.1).let { (it * 10.0).roundToInt() / 10.0 },
+                    avgResponseHours = 0.0,
                     osmId = canonicalOsmId,
                     status = "approved",
                     isFromSupabase = false
