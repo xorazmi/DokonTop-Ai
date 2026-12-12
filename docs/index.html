@@ -8,231 +8,409 @@
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <style>
     :root {
-      --bg: #f6f7f9;
+      --outer-bg: #eceff4;
+      --bg: #f6f7fa;
       --card: #ffffff;
-      --text: #111827;
-      --muted: #6b7280;
+      --text: #0f172a;
+      --muted: #64748b;
       --accent: #e11d48;
-      --dark: #111827;
+      --accent-soft: #fff1f2;
+      --dark: #0f172a;
       --green: #059669;
       --green-bg: #ecfdf5;
-      --border: #e5e7eb;
+      --amber: #b45309;
+      --amber-bg: #fffbeb;
+      --border: #e2e8f0;
+      --shadow: 0 6px 20px rgba(15, 23, 42, 0.05);
     }
     * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-    body {
-      margin: 0;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    html, body { margin: 0; padding: 0; background: var(--outer-bg); color: var(--text); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif; }
+    .app-shell {
+      max-width: 460px;
+      min-height: 100vh;
+      margin: 0 auto;
       background: var(--bg);
-      color: var(--text);
-      padding-bottom: 88px;
+      padding-bottom: 104px;
+      position: relative;
+    }
+    @media (min-width: 500px) {
+      .app-shell {
+        box-shadow: 0 0 40px rgba(15, 23, 42, 0.10);
+        border-left: 1px solid rgba(15, 23, 42, 0.06);
+        border-right: 1px solid rgba(15, 23, 42, 0.06);
+      }
     }
     header {
       position: sticky;
       top: 0;
       z-index: 20;
-      background: rgba(246, 247, 249, 0.94);
-      backdrop-filter: blur(10px);
-      padding: 14px 16px 10px;
+      background: rgba(246, 247, 250, 0.90);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      padding: 14px 16px 12px;
+      border-bottom: 1px solid rgba(226, 232, 240, 0.65);
     }
     .head-row {
       display: flex;
       justify-content: space-between;
       align-items: center;
-      margin-bottom: 10px;
+      margin-bottom: 12px;
     }
-    .brand { font-size: 20px; font-weight: 800; letter-spacing: -0.3px; }
+    .brand-wrap { display: flex; align-items: center; gap: 9px; }
+    .brand-icon {
+      width: 34px;
+      height: 34px;
+      border-radius: 11px;
+      background: linear-gradient(135deg, #f43f5e, #be123c);
+      display: grid;
+      place-items: center;
+      color: #fff;
+      box-shadow: 0 4px 12px rgba(225, 29, 72, 0.28);
+    }
+    .brand { font-size: 19px; font-weight: 800; letter-spacing: -0.4px; line-height: 1.1; }
     .brand span { color: var(--accent); }
+    .brand-sub { font-size: 11px; color: var(--muted); font-weight: 500; }
+    .head-right { display: flex; align-items: center; gap: 8px; }
     .user-pill {
       font-size: 12px;
-      color: var(--muted);
+      font-weight: 600;
+      color: var(--text);
       background: var(--card);
       border: 1px solid var(--border);
-      padding: 5px 10px;
+      padding: 6px 11px;
       border-radius: 999px;
+      max-width: 120px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .icon-btn {
+      width: 34px;
+      height: 34px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--card);
+      color: var(--text);
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+    }
+    .icon-btn:active { transform: scale(0.94); }
+    .search-wrap { position: relative; }
+    .search-icon {
+      position: absolute;
+      left: 14px;
+      top: 50%;
+      transform: translateY(-50%);
+      color: var(--muted);
+      pointer-events: none;
     }
     .search-box {
       width: 100%;
-      padding: 11px 14px;
-      border-radius: 999px;
+      padding: 11px 14px 11px 40px;
+      border-radius: 16px;
       border: 1px solid var(--border);
       background: var(--card);
       font-size: 14px;
+      color: var(--text);
       outline: none;
+      box-shadow: 0 2px 8px rgba(15, 23, 42, 0.03);
     }
-    main { padding: 8px 16px 16px; }
+    .search-box:focus { border-color: var(--accent); }
+    main { padding: 14px 16px 16px; }
+    .hero-strip {
+      background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%);
+      color: #fff;
+      border-radius: 20px;
+      padding: 15px 16px;
+      margin-bottom: 14px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      box-shadow: 0 10px 24px rgba(15, 23, 42, 0.14);
+    }
+    .hero-title { font-size: 15px; font-weight: 700; margin: 0 0 3px; }
+    .hero-sub { font-size: 12px; color: #cbd5e1; margin: 0; }
+    .hero-count {
+      background: rgba(244, 63, 94, 0.22);
+      border: 1px solid rgba(251, 113, 133, 0.4);
+      color: #fda4af;
+      padding: 6px 11px;
+      border-radius: 12px;
+      font-size: 12px;
+      font-weight: 700;
+      white-space: nowrap;
+    }
     .card {
       background: var(--card);
-      border-radius: 18px;
-      padding: 14px;
+      border-radius: 20px;
+      padding: 15px;
       margin-bottom: 12px;
-      border: 1px solid var(--border);
-      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.03);
+      border: 1px solid rgba(226, 232, 240, 0.85);
+      box-shadow: var(--shadow);
     }
-    .badges { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; }
+    .deal-top { display: flex; gap: 12px; align-items: flex-start; }
+    .deal-thumb {
+      width: 56px;
+      height: 56px;
+      border-radius: 16px;
+      background: var(--accent-soft);
+      color: var(--accent);
+      display: grid;
+      place-items: center;
+      flex-shrink: 0;
+    }
+    .deal-body { flex: 1; min-width: 0; }
+    .badges { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 6px; }
     .badge {
-      font-size: 12px;
+      font-size: 11px;
       font-weight: 700;
       padding: 3px 9px;
       border-radius: 999px;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
     }
     .badge-red { background: var(--accent); color: #fff; }
     .badge-green { background: var(--green-bg); color: var(--green); }
-    .badge-gray { background: #f3f4f6; color: #374151; }
-    .title { font-size: 16px; font-weight: 700; margin: 0 0 4px; }
-    .sub { font-size: 13px; color: var(--muted); margin: 0 0 10px; }
+    .badge-amber { background: var(--amber-bg); color: var(--amber); }
+    .badge-gray { background: #f1f5f9; color: #334155; }
+    .title { font-size: 16px; font-weight: 700; margin: 0 0 4px; line-height: 1.25; }
+    .meta-line {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 12.5px;
+      color: var(--muted);
+      margin-bottom: 3px;
+    }
+    .divider { height: 1px; background: #f1f5f9; margin: 12px 0; }
     .price-row {
       display: flex;
       justify-content: space-between;
       align-items: center;
       gap: 10px;
     }
-    .price-new { font-size: 18px; font-weight: 800; color: var(--accent); }
-    .price-old { font-size: 13px; color: var(--muted); text-decoration: line-through; margin-left: 6px; }
+    .price-new { font-size: 19px; font-weight: 800; color: var(--accent); letter-spacing: -0.3px; }
+    .price-old { font-size: 12.5px; color: var(--muted); text-decoration: line-through; display: block; margin-top: 1px; }
     .btn {
       border: none;
       border-radius: 999px;
-      padding: 10px 16px;
-      font-size: 14px;
+      padding: 10px 18px;
+      font-size: 13.5px;
       font-weight: 700;
       cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      transition: transform 0.12s ease, opacity 0.12s ease;
     }
-    .btn-dark { background: var(--dark); color: #fff; }
-    .btn-accent { background: var(--accent); color: #fff; width: 100%; padding: 13px; }
+    .btn:active { transform: scale(0.97); }
+    .btn-dark { background: var(--dark); color: #fff; box-shadow: 0 4px 12px rgba(15, 23, 42, 0.18); }
+    .btn-accent { background: var(--accent); color: #fff; width: 100%; padding: 13px; font-size: 15px; box-shadow: 0 6px 16px rgba(225, 29, 72, 0.28); }
     .btn-outline { background: #fff; color: var(--text); border: 1px solid var(--border); }
     .btn-green { background: var(--green); color: #fff; }
-    .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+    .btn:disabled { opacity: 0.55; cursor: not-allowed; }
     .empty {
       text-align: center;
-      padding: 36px 16px;
+      padding: 44px 20px;
       color: var(--muted);
       font-size: 14px;
+      background: var(--card);
+      border-radius: 20px;
+      border: 1px dashed var(--border);
     }
     .nav {
       position: fixed;
-      bottom: 12px;
-      left: 12px;
-      right: 12px;
+      bottom: 14px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: calc(100% - 28px);
+      max-width: 428px;
       z-index: 30;
-      background: rgba(255, 255, 255, 0.96);
-      backdrop-filter: blur(12px);
-      border: 1px solid var(--border);
-      border-radius: 24px;
+      background: rgba(255, 255, 255, 0.94);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      border: 1px solid rgba(226, 232, 240, 0.9);
+      border-radius: 26px;
       display: grid;
       grid-template-columns: repeat(4, 1fr);
       padding: 6px;
-      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.08);
+      box-shadow: 0 12px 32px rgba(15, 23, 42, 0.12);
     }
     .nav button {
       border: none;
       background: transparent;
-      padding: 8px 4px;
-      border-radius: 16px;
+      padding: 7px 4px;
+      border-radius: 20px;
       font-size: 11px;
       font-weight: 700;
       color: var(--muted);
       cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 3px;
+      position: relative;
     }
-    .nav button.active { background: #fff1f2; color: var(--accent); }
+    .nav button.active { background: var(--accent-soft); color: var(--accent); }
+    .nav-badge {
+      position: absolute;
+      top: 3px;
+      right: 18px;
+      background: var(--accent);
+      color: #fff;
+      font-size: 10px;
+      min-width: 16px;
+      height: 16px;
+      border-radius: 999px;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 0 4px;
+    }
+    .nav-badge.show { display: flex; }
     .modal-bg {
       position: fixed;
       inset: 0;
       z-index: 50;
-      background: rgba(17, 24, 39, 0.48);
+      background: rgba(15, 23, 42, 0.46);
+      backdrop-filter: blur(3px);
       display: none;
       align-items: flex-end;
+      justify-content: center;
     }
     .modal-bg.open { display: flex; }
     .sheet {
       width: 100%;
+      max-width: 460px;
       background: #fff;
-      border-radius: 24px 24px 0 0;
-      padding: 18px 16px 24px;
+      border-radius: 26px 26px 0 0;
+      padding: 12px 18px 26px;
       max-height: 88vh;
       overflow-y: auto;
+      animation: slideUp 0.2s ease-out;
     }
+    @keyframes slideUp { from { transform: translateY(24px); opacity: 0.8; } to { transform: translateY(0); opacity: 1; } }
+    .handle { width: 40px; height: 4px; border-radius: 999px; background: #cbd5e1; margin: 0 auto 14px; }
     .sheet-head {
       display: flex;
       justify-content: space-between;
       align-items: center;
-      margin-bottom: 12px;
+      margin-bottom: 14px;
     }
-    .field { margin-bottom: 12px; }
-    .field label { display: block; font-size: 12px; font-weight: 700; color: var(--muted); margin-bottom: 5px; }
+    .field { margin-bottom: 14px; }
+    .field label { display: block; font-size: 12px; font-weight: 700; color: var(--muted); margin-bottom: 6px; }
     .field input {
       width: 100%;
-      padding: 12px;
-      border: 1px solid var(--border);
-      border-radius: 12px;
+      padding: 12px 14px;
+      border: 1.5px solid var(--border);
+      border-radius: 14px;
       font-size: 15px;
+      outline: none;
     }
+    .field input:focus { border-color: var(--accent); }
     .stepper { display: flex; align-items: center; gap: 12px; }
     .stepper button {
-      width: 38px;
-      height: 38px;
-      border-radius: 12px;
+      width: 40px;
+      height: 40px;
+      border-radius: 14px;
       border: 1px solid var(--border);
-      background: #f9fafb;
-      font-size: 18px;
+      background: #f8fafc;
+      font-size: 20px;
       font-weight: 700;
       cursor: pointer;
     }
     .code-box {
-      background: var(--dark);
+      background: linear-gradient(135deg, #0f172a, #1e293b);
       color: #fff;
-      border-radius: 18px;
-      padding: 18px;
+      border-radius: 20px;
+      padding: 20px;
       text-align: center;
       margin: 14px 0;
     }
-    .code-big { font-size: 30px; font-weight: 800; letter-spacing: 1px; margin: 6px 0; }
+    .code-big { font-size: 32px; font-weight: 800; letter-spacing: 1.5px; margin: 6px 0; }
     .err { color: #dc2626; font-size: 13px; font-weight: 600; margin: 8px 0; }
-    .ok { color: var(--green); font-size: 13px; font-weight: 600; margin: 8px 0; }
-    .row-actions { display: flex; gap: 8px; margin-top: 10px; }
-    .row-actions .btn { flex: 1; padding: 9px 10px; font-size: 13px; }
+    .row-actions { display: flex; gap: 8px; margin-top: 12px; }
+    .row-actions .btn { flex: 1; padding: 10px 12px; font-size: 13px; }
   </style>
 </head>
 <body>
-  <header>
-    <div class="head-row">
-      <div class="brand">Dokon<span>Top</span> AI</div>
-      <div class="user-pill" id="userLabel">Telegram Mini App</div>
-    </div>
-    <input class="search-box" id="searchInput" type="search" placeholder="Mahsulot yoki do'kon qidirish..." oninput="renderCurrentTab()" />
-  </header>
+  <div class="app-shell">
+    <header>
+      <div class="head-row">
+        <div class="brand-wrap">
+          <div class="brand-icon">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></svg>
+          </div>
+          <div>
+            <div class="brand">Dokon<span>Top</span> AI</div>
+            <div class="brand-sub">Mahalla chegirmalari</div>
+          </div>
+        </div>
+        <div class="head-right">
+          <div class="user-pill" id="userLabel">Xaridor</div>
+          <button class="icon-btn" onclick="refreshCurrent()" title="Yangilash">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+          </button>
+        </div>
+      </div>
+      <div class="search-wrap" id="searchWrap">
+        <svg class="search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+        <input class="search-box" id="searchInput" type="search" placeholder="Mahsulot yoki do'kon qidirish..." oninput="renderCurrentTab()" />
+      </div>
+    </header>
 
-  <main id="appContent">
-    <div class="empty">Yuklanmoqda...</div>
-  </main>
+    <main id="appContent">
+      <div class="empty">Yuklanmoqda...</div>
+    </main>
+  </div>
 
   <nav class="nav">
-    <button class="active" id="tab-deals" onclick="switchTab('deals')">Chegirmalar</button>
-    <button id="tab-stores" onclick="switchTab('stores')">Do'konlar</button>
-    <button id="tab-bookings" onclick="switchTab('bookings')">Bandlovlarim</button>
-    <button id="tab-business" onclick="switchTab('business')">Biznes</button>
+    <button class="active" id="tab-deals" onclick="switchTab('deals')">
+      <span class="nav-badge" id="dealsBadge">0</span>
+      <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></svg>
+      Chegirmalar
+    </button>
+    <button id="tab-stores" onclick="switchTab('stores')">
+      <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
+      Do'konlar
+    </button>
+    <button id="tab-bookings" onclick="switchTab('bookings')">
+      <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="7" y1="9" x2="17" y2="9"/><line x1="7" y1="13" x2="13" y2="13"/></svg>
+      Bandlovlar
+    </button>
+    <button id="tab-business" onclick="switchTab('business')">
+      <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 7V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v2"/></svg>
+      Biznes
+    </button>
   </nav>
 
   <!-- Band qilish oynasi -->
   <div class="modal-bg" id="bookingModal" onclick="if(event.target===this) closeModal('bookingModal')">
     <div class="sheet">
+      <div class="handle"></div>
       <div class="sheet-head">
-        <strong style="font-size:17px;">Chegirmani band qilish</strong>
-        <button class="btn btn-outline" style="padding:6px 12px;" onclick="closeModal('bookingModal')">✕</button>
+        <strong style="font-size:18px;">Chegirmani band qilish</strong>
+        <button class="icon-btn" onclick="closeModal('bookingModal')">✕</button>
       </div>
-      <div id="bookingSummary" class="card" style="background:#f9fafb;"></div>
+      <div id="bookingSummary" class="card" style="background:#f8fafc;box-shadow:none;"></div>
       <div class="field">
         <label>Miqdor</label>
         <div class="stepper">
           <button onclick="changeQty(-1)">−</button>
-          <strong id="qtyVal" style="font-size:18px;min-width:28px;text-align:center;">1</strong>
+          <strong id="qtyVal" style="font-size:19px;min-width:28px;text-align:center;">1</strong>
           <button onclick="changeQty(1)">+</button>
-          <span id="qtyMax" class="sub" style="margin:0;"></span>
+          <span id="qtyMax" class="meta-line" style="margin:0;"></span>
         </div>
       </div>
       <div class="field">
         <label>Telefon raqamingiz *</label>
         <input id="buyerPhone" type="tel" placeholder="+998901234567" />
       </div>
-      <div id="bookingTotal" style="font-weight:800;font-size:16px;margin-bottom:10px;"></div>
+      <div id="bookingTotal" style="font-weight:800;font-size:16px;margin-bottom:12px;"></div>
       <div id="bookingErr" class="err"></div>
       <button class="btn btn-accent" id="confirmBookBtn" onclick="submitReservation()">Band qilish</button>
     </div>
@@ -241,15 +419,19 @@
   <!-- DT-kod tasdiq oynasi -->
   <div class="modal-bg" id="codeModal" onclick="if(event.target===this) closeModal('codeModal')">
     <div class="sheet" style="text-align:center;">
-      <div style="font-size:36px;">✅</div>
-      <h3 style="margin:6px 0 4px;">Bandlov tasdiqlandi!</h3>
-      <div class="sub">Do'kon egasiga Telegram orqali xabar yuborildi.</div>
+      <div class="handle"></div>
+      <div style="width:52px;height:52px;border-radius:999px;background:#ecfdf5;color:#059669;display:grid;place-items:center;margin:0 auto 8px;font-size:26px;">✓</div>
+      <h3 style="margin:0 0 4px;font-size:19px;">Bandlov tasdiqlandi!</h3>
+      <div class="meta-line" style="justify-content:center;">Do'kon egasiga Telegram orqali xabar yuborildi.</div>
       <div class="code-box">
-        <div style="font-size:11px;opacity:0.75;">BANDLOV KODI</div>
+        <div style="font-size:11px;letter-spacing:1px;opacity:0.7;">BANDLOV KODI</div>
         <div class="code-big" id="resCodeText">DT-0000</div>
         <div style="font-size:13px;opacity:0.9;" id="resMetaText"></div>
       </div>
-      <button class="btn btn-accent" onclick="closeModal('codeModal')">Tushunarli</button>
+      <div class="row-actions">
+        <button class="btn btn-outline" onclick="copyCode()">Kodni nusxalash</button>
+        <button class="btn btn-dark" onclick="closeModal('codeModal')">Tushunarli</button>
+      </div>
     </div>
   </div>
 
@@ -263,9 +445,7 @@
       tg.ready();
       tg.expand();
       const u = tg.initDataUnsafe?.user;
-      if (u?.first_name) {
-        document.getElementById('userLabel').textContent = u.first_name;
-      }
+      if (u?.first_name) document.getElementById('userLabel').textContent = u.first_name;
     }
 
     let currentTab = 'deals';
@@ -275,15 +455,11 @@
     let bookingQty = 1;
 
     function esc(s) {
-      return String(s ?? '').replace(/[&<>"']/g, m => ({
-        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
-      }[m]));
+      return String(s ?? '').replace(/[&<>"']/g, m => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[m]));
     }
-
     function fmtUzs(n) {
-      return Number(n || 0).toLocaleString('uz-UZ') + " so'm";
+      return String(Math.round(Number(n || 0))).replace(/\B(?=(\d{3})+(?!\d))/g, ' ') + " so'm";
     }
-
     function normPhone(p) {
       const clean = String(p || '').replace(/[^0-9+]/g, '');
       if (!clean) return '';
@@ -291,12 +467,23 @@
       if (clean.startsWith('998')) return '+' + clean;
       return '+998' + clean;
     }
+    function fmtExpiry(iso) {
+      if (!iso) return 'Bugun faol';
+      const diffMs = new Date(iso).getTime() - Date.now();
+      if (Number.isNaN(diffMs) || diffMs <= 0) return 'Muddati tugayapti';
+      const hrs = Math.ceil(diffMs / 3600000);
+      return hrs <= 48 ? `${hrs} soat qoldi` : `${Math.ceil(hrs / 24)} kun qoldi`;
+    }
+
+    function refreshCurrent() {
+      switchTab(currentTab);
+    }
 
     function switchTab(tab) {
       currentTab = tab;
       document.querySelectorAll('.nav button').forEach(b => b.classList.remove('active'));
       document.getElementById('tab-' + tab).classList.add('active');
-      document.getElementById('searchInput').style.display = (tab === 'deals' || tab === 'stores') ? 'block' : 'none';
+      document.getElementById('searchWrap').style.display = (tab === 'deals' || tab === 'stores') ? 'block' : 'none';
       if (tab === 'deals') loadDeals();
       else if (tab === 'stores') loadStores();
       else if (tab === 'bookings') loadMyBookings();
@@ -313,7 +500,7 @@
       box.innerHTML = '<div class="empty">Chegirmalar yuklanmoqda...</div>';
       const { data, error } = await sb
         .from('real_deals')
-        .select('id, store_id, product_name, title, original_price, discount_price, quantity_left, unit, expires_at, is_active, approval_status, stores(name, address, store_type, lat, lng)')
+        .select('id, store_id, product_name, title, original_price, discount_price, quantity_left, unit, expires_at, is_active, approval_status, stores(name, address, store_type)')
         .eq('is_active', true)
         .gt('quantity_left', 0)
         .order('created_at', { ascending: false });
@@ -323,6 +510,9 @@
         return;
       }
       dealsCache = (data || []).filter(d => !d.approval_status || d.approval_status === 'published');
+      const badge = document.getElementById('dealsBadge');
+      badge.textContent = dealsCache.length;
+      badge.classList.toggle('show', dealsCache.length > 0);
       renderDeals();
     }
 
@@ -335,12 +525,22 @@
         return !q || name.includes(q) || store.includes(q);
       });
 
+      const hero = `
+        <div class="hero-strip">
+          <div>
+            <div class="hero-title">Yaroqli chegirmalar</div>
+            <div class="hero-sub">Yaqin mahalla do'konlaridan real narxlar</div>
+          </div>
+          <div class="hero-count">${items.length} ta faol</div>
+        </div>
+      `;
+
       if (!items.length) {
-        box.innerHTML = '<div class="empty">Hozircha faol chegirmalar topilmadi.</div>';
+        box.innerHTML = hero + '<div class="empty">Hozircha mos faol chegirma topilmadi.</div>';
         return;
       }
 
-      box.innerHTML = items.map(d => {
+      box.innerHTML = hero + items.map(d => {
         const name = d.product_name || d.title || 'Mahsulot';
         const storeName = d.stores?.name || "Mahalla do'koni";
         const orig = Number(d.original_price || 0);
@@ -349,12 +549,24 @@
         const unit = d.unit || 'dona';
         return `
           <div class="card">
-            <div class="badges">
-              ${pct > 0 ? `<span class="badge badge-red">-${pct}%</span>` : ''}
-              <span class="badge badge-green">${d.quantity_left} ${esc(unit)} qoldi</span>
+            <div class="deal-top">
+              <div class="deal-thumb">
+                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></svg>
+              </div>
+              <div class="deal-body">
+                <div class="badges">
+                  ${pct > 0 ? `<span class="badge badge-red">-${pct}%</span>` : ''}
+                  <span class="badge badge-green">${d.quantity_left} ${esc(unit)} qoldi</span>
+                  <span class="badge badge-amber">${esc(fmtExpiry(d.expires_at))}</span>
+                </div>
+                <div class="title">${esc(name)}</div>
+                <div class="meta-line">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+                  ${esc(storeName)}
+                </div>
+              </div>
             </div>
-            <div class="title">${esc(name)}</div>
-            <div class="sub">🏪 ${esc(storeName)}</div>
+            <div class="divider"></div>
             <div class="price-row">
               <div>
                 <span class="price-new">${fmtUzs(disc)}</span>
@@ -371,8 +583,7 @@
       activeDeal = dealsCache.find(d => d.id === dealId);
       if (!activeDeal) return;
       bookingQty = 1;
-      const savedPhone = localStorage.getItem('dt_buyer_phone') || '+998';
-      document.getElementById('buyerPhone').value = savedPhone;
+      document.getElementById('buyerPhone').value = localStorage.getItem('dt_buyer_phone') || '+998';
       document.getElementById('bookingErr').textContent = '';
       updateBookingSheet();
       document.getElementById('bookingModal').classList.add('open');
@@ -392,11 +603,11 @@
       const saved = Math.max(0, (Number(activeDeal.original_price || 0) - Number(activeDeal.discount_price || 0)) * bookingQty);
       document.getElementById('bookingSummary').innerHTML = `
         <div class="title">${esc(name)}</div>
-        <div class="sub" style="margin:0;">🏪 ${esc(storeName)} · ${fmtUzs(activeDeal.discount_price)}</div>
+        <div class="meta-line" style="margin:0;">${esc(storeName)} · ${fmtUzs(activeDeal.discount_price)}</div>
       `;
       document.getElementById('qtyVal').textContent = bookingQty;
       document.getElementById('qtyMax').textContent = `Mavjud: ${activeDeal.quantity_left} ${activeDeal.unit || 'dona'}`;
-      document.getElementById('bookingTotal').innerHTML = `Jami: ${fmtUzs(total)} ${saved > 0 ? `<span class="badge badge-green">Tejash: ${fmtUzs(saved)}</span>` : ''}`;
+      document.getElementById('bookingTotal').innerHTML = `Do'konda to'lanadi: ${fmtUzs(total)} ${saved > 0 ? `<span class="badge badge-green" style="margin-left:6px;">-${fmtUzs(saved)}</span>` : ''}`;
     }
 
     async function submitReservation() {
@@ -436,6 +647,12 @@
       loadDeals();
     }
 
+    function copyCode() {
+      const code = document.getElementById('resCodeText').textContent;
+      navigator.clipboard?.writeText(code);
+      tg?.HapticFeedback?.notificationOccurred('success');
+    }
+
     function closeModal(id) {
       document.getElementById(id).classList.remove('open');
     }
@@ -473,11 +690,11 @@
             <div class="badges">
               <span class="badge badge-gray">${esc(s.store_type || "Do'kon")}</span>
               ${s.is_partner ? '<span class="badge badge-green">Hamkor ✓</span>' : ''}
-              ${s.quality_rating ? `<span class="badge badge-gray">★ ${Number(s.quality_rating).toFixed(1)}</span>` : ''}
+              ${s.quality_rating ? `<span class="badge badge-amber">★ ${Number(s.quality_rating).toFixed(1)}</span>` : ''}
             </div>
             <div class="title">${esc(s.name)}</div>
-            <div class="sub">${esc(s.landmark_note || s.address || "Tasdiqlangan mahalla do'koni")}</div>
-            ${mapUrl ? `<a class="btn btn-outline" style="display:inline-block;text-decoration:none;font-size:13px;" href="${mapUrl}" target="_blank">Xaritada ochish</a>` : ''}
+            <div class="meta-line" style="margin-bottom:10px;">${esc(s.landmark_note || s.address || "Tasdiqlangan mahalla do'koni")}</div>
+            ${mapUrl ? `<a class="btn btn-outline" style="text-decoration:none;padding:8px 14px;font-size:12.5px;" href="${mapUrl}" target="_blank">Xaritada ko'rish</a>` : ''}
           </div>
         `;
       }).join('');
@@ -488,11 +705,11 @@
       const savedPhone = localStorage.getItem('dt_buyer_phone') || '';
       box.innerHTML = `
         <div class="card">
-          <div class="field" style="margin-bottom:8px;">
-            <label>Bandlovlaringizni ko'rish uchun telefon raqamingiz</label>
+          <div class="field" style="margin-bottom:10px;">
+            <label>DT-kodlaringizni ko'rish uchun telefon raqamingiz</label>
             <input id="lookupPhone" type="tel" value="${esc(savedPhone)}" placeholder="+998901234567" />
           </div>
-          <button class="btn btn-dark" style="width:100%;" onclick="fetchBookingsByPhone()">Ko'rsatish</button>
+          <button class="btn btn-dark" style="width:100%;" onclick="fetchBookingsByPhone()">Bandlovlarni ko'rish</button>
         </div>
         <div id="bookingsList"></div>
       `;
@@ -510,7 +727,7 @@
       listEl.innerHTML = '<div class="empty">Yuklanmoqda...</div>';
       const { data, error } = await sb
         .from('deal_reservations')
-        .select('id, dt_code, reservation_code, deal_title, store_name, quantity, total_price_uzs, status, created_at')
+        .select('id, dt_code, reservation_code, deal_title, store_name, quantity, total_price_uzs, status')
         .eq('buyer_phone', phone)
         .order('created_at', { ascending: false })
         .limit(30);
@@ -526,15 +743,15 @@
       listEl.innerHTML = data.map(r => {
         const code = r.dt_code || r.reservation_code || 'DT';
         const statusText = r.status === 'completed' ? 'Topshirildi ✓' : (r.status === 'cancelled' ? 'Bekor qilindi' : 'Kutilmoqda');
-        const badgeCls = r.status === 'completed' ? 'badge-green' : 'badge-gray';
+        const badgeCls = r.status === 'completed' ? 'badge-green' : (r.status === 'cancelled' ? 'badge-gray' : 'badge-amber');
         return `
           <div class="card">
-            <div class="price-row" style="margin-bottom:6px;">
-              <span class="badge badge-red" style="background:#111827;">${esc(code)}</span>
+            <div class="price-row" style="margin-bottom:8px;">
+              <span class="badge" style="background:#0f172a;color:#fff;font-size:12px;">${esc(code)}</span>
               <span class="badge ${badgeCls}">${statusText}</span>
             </div>
             <div class="title">${esc(r.deal_title || 'Chegirma')} × ${r.quantity || 1}</div>
-            <div class="sub" style="margin:0;">🏪 ${esc(r.store_name || "Do'kon")} · ${fmtUzs(r.total_price_uzs)}</div>
+            <div class="meta-line" style="margin:0;">${esc(r.store_name || "Do'kon")} · ${fmtUzs(r.total_price_uzs)}</div>
           </div>
         `;
       }).join('');
@@ -546,7 +763,7 @@
       if (!session?.user) {
         box.innerHTML = `
           <div class="card">
-            <div class="title" style="margin-bottom:10px;">Biznes kabinet (Ega / Admin)</div>
+            <div class="title" style="margin-bottom:12px;">Biznes kabinet (Ega / Admin)</div>
             <div class="field"><label>Email</label><input id="bizEmail" type="email" placeholder="email@example.com" /></div>
             <div class="field"><label>Parol</label><input id="bizPass" type="password" placeholder="••••••••" /></div>
             <div id="bizErr" class="err"></div>
@@ -569,7 +786,7 @@
         box.innerHTML = `
           <div class="card">
             <div class="title">Tasdiqlangan do'kon topilmadi</div>
-            <div class="sub">Siz hali hech qaysi do'konga Ega yoki Admin sifatida biriktirilmagansiz.</div>
+            <div class="meta-line" style="margin-bottom:12px;">Siz hali hech qaysi do'konga Ega yoki Admin sifatida biriktirilmagansiz.</div>
             <button class="btn btn-outline" onclick="bizLogout()">Chiqish</button>
           </div>
         `;
@@ -587,10 +804,10 @@
         <div class="card">
           <div class="price-row">
             <div>
-              <div class="title">🏪 ${esc(m.stores?.name || "Do'konim")}</div>
-              <div class="sub" style="margin:0;">Rol: ${m.role === 'owner' ? 'Do\'kon egasi' : 'Admin'}</div>
+              <div class="title">${esc(m.stores?.name || "Do'konim")}</div>
+              <div class="meta-line" style="margin:0;">Rol: ${m.role === 'owner' ? 'Do\'kon egasi' : 'Admin'}</div>
             </div>
-            <button class="btn btn-outline" onclick="bizLogout()">Chiqish</button>
+            <button class="btn btn-outline" style="padding:8px 14px;" onclick="bizLogout()">Chiqish</button>
           </div>
         </div>
       `;
@@ -603,11 +820,11 @@
       box.innerHTML = headerCard + resList.map(r => `
         <div class="card">
           <div class="price-row">
-            <span class="badge badge-red" style="background:#111827;">${esc(r.dt_code || r.reservation_code)}</span>
+            <span class="badge" style="background:#0f172a;color:#fff;">${esc(r.dt_code || r.reservation_code)}</span>
             <strong>${fmtUzs(r.total_price_uzs)}</strong>
           </div>
-          <div class="title" style="margin-top:6px;">${esc(r.deal_title || 'Mahsulot')} × ${r.quantity || 1}</div>
-          <div class="sub" style="margin:0;">📞 ${esc(r.buyer_phone)}</div>
+          <div class="title" style="margin-top:8px;">${esc(r.deal_title || 'Mahsulot')} × ${r.quantity || 1}</div>
+          <div class="meta-line" style="margin:0;">Tel: ${esc(r.buyer_phone)}</div>
           ${(m.role === 'owner' || m.can_manage_reservations) ? `
             <div class="row-actions">
               <button class="btn btn-green" onclick="setResStatus('${r.id}','completed')">Topshirildi ✓</button>
@@ -623,10 +840,7 @@
       const password = document.getElementById('bizPass').value;
       const errEl = document.getElementById('bizErr');
       const { error } = await sb.auth.signInWithPassword({ email, password });
-      if (error) {
-        errEl.textContent = 'Kirish xatosi: ' + error.message;
-        return;
-      }
+      if (error) { errEl.textContent = 'Kirish xatosi: ' + error.message; return; }
       loadBusiness();
     }
 
