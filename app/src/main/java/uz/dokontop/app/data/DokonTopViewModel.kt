@@ -19,6 +19,7 @@ import uz.dokontop.app.ui.theme.formatSom
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
@@ -386,8 +387,19 @@ class DokonTopViewModel(application: Application) : AndroidViewModel(application
         lat: Double,
         lng: Double,
         isLiveGps: Boolean,
-        forceRecenterToGps: Boolean = false
+        forceRecenterToGps: Boolean = false,
+        isMockLocation: Boolean = false
     ) {
+        if (isMockLocation) {
+            _uiState.update { current ->
+                current.copy(
+                    isMockLocationDetected = true,
+                    snackbarMessage = "Soxta GPS (Mock Location) aniqlandi! Haqiqiy joylashuvni yoqing."
+                )
+            }
+            return
+        }
+
         val areaLabel = inferUzbekistanAreaLabel(lat, lng)
         val shouldFollowGps = forceRecenterToGps || !_uiState.value.isCustomSearchCenter
         val shouldFetch = forceRecenterToGps || lastFetchedLat == null || lastFetchedLng == null ||
@@ -398,6 +410,7 @@ class DokonTopViewModel(application: Application) : AndroidViewModel(application
                 userLat = lat,
                 userLng = lng,
                 hasLiveGps = isLiveGps,
+                isMockLocationDetected = false,
                 searchCenterLat = if (shouldFollowGps) lat else current.searchCenterLat,
                 searchCenterLng = if (shouldFollowGps) lng else current.searchCenterLng,
                 searchCenterLabel = if (shouldFollowGps) {
@@ -416,6 +429,19 @@ class DokonTopViewModel(application: Application) : AndroidViewModel(application
                 silent = !forceRecenterToGps,
                 customLabel = "Mening GPS · $areaLabel",
                 isCustomCenter = false
+            )
+        }
+    }
+
+    fun reportMockLocationDetected(isMock: Boolean) {
+        _uiState.update { state ->
+            state.copy(
+                isMockLocationDetected = isMock,
+                snackbarMessage = if (isMock) {
+                    "Soxta GPS (Mock Location) aniqlandi! Do'kon qo'shish va egalik tasdig'i vaqtincha bloklandi."
+                } else {
+                    state.snackbarMessage
+                }
             )
         }
     }
@@ -632,7 +658,8 @@ class DokonTopViewModel(application: Application) : AndroidViewModel(application
         quantity: Int,
         onResult: (SupabaseReservationResult) -> Unit
     ) {
-        val managedStoreId = _uiState.value.authProfile?.managedStoreId?.trim().orEmpty()
+        val stateNow = _uiState.value
+        val managedStoreId = verifiedManagedStoreId(stateNow).orEmpty()
         if (managedStoreId.isNotBlank() && deal.storeId == managedStoreId) {
             val blocked = SupabaseReservationResult(
                 isSuccess = false,
@@ -1937,6 +1964,10 @@ class DokonTopViewModel(application: Application) : AndroidViewModel(application
         onResult: (Boolean, String) -> Unit
     ) {
         val state = _uiState.value
+        if (state.isMockLocationDetected) {
+            onResult(false, "Soxta GPS (Mock Location) aniqlandi! Yangi do'kon qo'shish uchun soxta lokatsiyani o'chiring.")
+            return
+        }
         val distMeters = exactDistanceMeters(state.userLat, state.userLng, lat, lng)
         if (distMeters > 100) {
             onResult(false, "Eshik pini sizning GPS nuqtangizdan $distMeters m uzoqda. 100 m radius ichida belgilang.")
@@ -1979,15 +2010,26 @@ class DokonTopViewModel(application: Application) : AndroidViewModel(application
 
     // ---------- PHASE 2: REAL SUPABASE AUTH, PROFILE, BUSINESS CABINET & AI RADAR ----------
 
+    private fun verifiedManagedStoreId(state: DokonTopUiState): String? {
+        val membership = state.activeStoreMembership
+        if (membership != null && membership.isActive && membership.storeId.isNotBlank()) {
+            return membership.storeId
+        }
+        val uid = state.authProfile?.userId?.trim().orEmpty()
+        val store = state.managedStore
+        if (uid.isNotBlank() && store != null && store.ownerUserId == uid && store.isOwnerVerified) {
+            return store.id
+        }
+        return null
+    }
+
     private fun restoreAuthSessionAsync() {
         viewModelScope.launch {
             val synced = SupabaseAuthService.restoreAndSyncSession()
             _uiState.update { it.copy(authProfile = synced) }
             if (synced != null) {
                 refreshBuyerReservations(silent = true)
-                if (synced.isSeller && !synced.managedStoreId.isNullOrBlank()) {
-                    refreshSellerBusinessData(silent = true)
-                }
+                refreshSellerOwnershipStatus(silent = true)
             }
         }
     }
@@ -2004,14 +2046,17 @@ class DokonTopViewModel(application: Application) : AndroidViewModel(application
                 state.copy(
                     isAuthLoading = false,
                     authProfile = if (result.isSuccess && result.profile != null) result.profile else state.authProfile,
+                    managedStore = if (result.isSuccess) null else state.managedStore,
+                    activeStoreMembership = if (result.isSuccess) null else state.activeStoreMembership,
+                    storeMembers = if (result.isSuccess) emptyList() else state.storeMembers,
+                    storeAuditLogs = if (result.isSuccess) emptyList() else state.storeAuditLogs,
+                    storeClaimRequests = if (result.isSuccess) emptyList() else state.storeClaimRequests,
                     snackbarMessage = if (result.isSuccess) result.message ?: "Tizimga kirdingiz!" else state.snackbarMessage
                 )
             }
             if (result.isSuccess && result.profile != null) {
                 refreshBuyerReservations(silent = true)
-                if (result.profile.isSeller && !result.profile.managedStoreId.isNullOrBlank()) {
-                    refreshSellerBusinessData(silent = true)
-                }
+                refreshSellerOwnershipStatus(silent = true)
             }
             onResult(result.isSuccess, result.message)
         }
@@ -2038,6 +2083,11 @@ class DokonTopViewModel(application: Application) : AndroidViewModel(application
                 state.copy(
                     isAuthLoading = false,
                     authProfile = if (result.isSuccess && result.profile != null) result.profile else state.authProfile,
+                    managedStore = if (result.isSuccess && !result.requiresEmailConfirmation) null else state.managedStore,
+                    activeStoreMembership = if (result.isSuccess && !result.requiresEmailConfirmation) null else state.activeStoreMembership,
+                    storeMembers = if (result.isSuccess && !result.requiresEmailConfirmation) emptyList() else state.storeMembers,
+                    storeAuditLogs = if (result.isSuccess && !result.requiresEmailConfirmation) emptyList() else state.storeAuditLogs,
+                    storeClaimRequests = if (result.isSuccess && !result.requiresEmailConfirmation) emptyList() else state.storeClaimRequests,
                     snackbarMessage = if (result.isSuccess && !result.requiresEmailConfirmation) {
                         result.message ?: "Hisob yaratildi!"
                     } else {
@@ -2045,8 +2095,11 @@ class DokonTopViewModel(application: Application) : AndroidViewModel(application
                     }
                 )
             }
-            if (result.isSuccess && result.profile != null && result.profile.phone.isNotBlank()) {
-                refreshBuyerReservations(silent = true)
+            if (result.isSuccess && result.profile != null) {
+                if (result.profile.phone.isNotBlank()) {
+                    refreshBuyerReservations(silent = true)
+                }
+                refreshSellerOwnershipStatus(silent = true)
             }
             onResult(result.isSuccess, result.requiresEmailConfirmation, result.message)
         }
@@ -2060,6 +2113,14 @@ class DokonTopViewModel(application: Application) : AndroidViewModel(application
                     authProfile = null,
                     buyerReservations = emptyList(),
                     managedStore = null,
+                    activeStoreMembership = null,
+                    storeMembers = emptyList(),
+                    storeAuditLogs = emptyList(),
+                    isFetchingTeamData = false,
+                    isSavingTeamAction = false,
+                    storeClaimRequests = emptyList(),
+                    isFetchingClaimStatus = false,
+                    isSubmittingStoreClaim = false,
                     sellerStoreDeals = emptyList(),
                     sellerStoreReservations = emptyList(),
                     sellerAiRadarReport = null,
@@ -2081,9 +2142,30 @@ class DokonTopViewModel(application: Application) : AndroidViewModel(application
                 )
             }
             val updated = result.profile
-            if (result.isSuccess && updated != null && updated.isSeller && !updated.managedStoreId.isNullOrBlank()) {
-                refreshSellerBusinessData(silent = true)
+            if (result.isSuccess && updated != null && updated.isSeller) {
+                refreshSellerOwnershipStatus(silent = true)
             }
+        }
+    }
+
+    fun updateProfilePhone(
+        rawPhone: String,
+        onResult: (Boolean, String?) -> Unit = { _, _ -> }
+    ) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isUpdatingProfilePhone = true) }
+            val result = SupabaseAuthService.updateUserPhone(rawPhone)
+            _uiState.update { state ->
+                state.copy(
+                    isUpdatingProfilePhone = false,
+                    authProfile = if (result.isSuccess && result.profile != null) result.profile else state.authProfile,
+                    snackbarMessage = result.message ?: state.snackbarMessage
+                )
+            }
+            if (result.isSuccess) {
+                refreshBuyerReservations(silent = true)
+            }
+            onResult(result.isSuccess, result.message)
         }
     }
 
@@ -2188,63 +2270,384 @@ class DokonTopViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun linkManagedStore(
+    fun refreshSellerOwnershipStatus(silent: Boolean = false) {
+        val profile = _uiState.value.authProfile ?: return
+        val userId = profile.userId.trim()
+        if (userId.isBlank()) return
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(isFetchingClaimStatus = true) }
+            val (membershipPair, claimsResult) = coroutineScope {
+                val membershipDeferred = async { SupabaseStoreService.fetchMyActiveStoreMembership(userId) }
+                val claimsDeferred = async { SupabaseStoreService.fetchMyStoreClaimRequests(userId) }
+                membershipDeferred.await() to claimsDeferred.await()
+            }
+
+            val storeNameMap = _uiState.value.stores.associate { it.id to it.name }
+            val enrichedClaims = claimsResult.claims.map { claim ->
+                if (claim.storeName.isBlank()) {
+                    claim.copy(storeName = storeNameMap[claim.storeId].orEmpty())
+                } else {
+                    claim
+                }
+            }
+
+            if (membershipPair != null) {
+                val (membership, store) = membershipPair
+                val resolvedStore = store
+                    ?: _uiState.value.stores.firstOrNull { it.id == membership.storeId }
+                    ?: _uiState.value.managedStore?.takeIf { it.id == membership.storeId }
+
+                if (membership.isOwner && profile.managedStoreId != membership.storeId) {
+                    SupabaseAuthService.updateManagedStoreId(membership.storeId)
+                }
+
+                _uiState.update { state ->
+                    val syncedProfile = state.authProfile?.copy(
+                        managedStoreId = membership.storeId
+                    )
+                    state.copy(
+                        isFetchingClaimStatus = false,
+                        authProfile = syncedProfile,
+                        activeStoreMembership = membership,
+                        managedStore = resolvedStore,
+                        storeClaimRequests = if (claimsResult.isSuccess) enrichedClaims else state.storeClaimRequests,
+                        stores = if (resolvedStore != null) {
+                            state.stores.map { if (it.id == resolvedStore.id) resolvedStore else it }
+                        } else {
+                            state.stores
+                        },
+                        snackbarMessage = if (!silent) {
+                            val roleLabel = if (membership.isOwner) "tasdiqlangan" else "admin sifatida ulandi"
+                            "${resolvedStore?.name ?: "Do'kon"} $roleLabel!"
+                        } else {
+                            state.snackbarMessage
+                        }
+                    )
+                }
+                refreshSellerBusinessData(silent = true)
+                if (membership.isOwner) {
+                    refreshStoreTeamAndAudit(silent = true)
+                }
+            } else {
+                _uiState.update { state ->
+                    val notice = when {
+                        silent -> null
+                        !claimsResult.isSuccess -> claimsResult.errorMessage ?: "Holatni yangilab bo'lmadi."
+                        enrichedClaims.any { it.isPending } -> "Arizangiz hali tekshiruvda."
+                        enrichedClaims.any { it.isRejected } -> "Oldingi arizangiz rad etilgan. Qayta ariza topshirishingiz mumkin."
+                        else -> "Holat yangilandi."
+                    }
+                    state.copy(
+                        isFetchingClaimStatus = false,
+                        activeStoreMembership = null,
+                        managedStore = null,
+                        storeMembers = emptyList(),
+                        storeAuditLogs = emptyList(),
+                        storeClaimRequests = if (claimsResult.isSuccess) enrichedClaims else state.storeClaimRequests,
+                        snackbarMessage = notice ?: state.snackbarMessage
+                    )
+                }
+            }
+        }
+    }
+
+    fun submitStoreClaimRequest(
         store: Store,
         ownerPhone: String,
         ownerTelegramChatId: String?,
+        proofPhotoBytes: ByteArray,
+        proofNote: String = "",
         onResult: (Boolean, String?) -> Unit
     ) {
+        if (_uiState.value.isMockLocationDetected) {
+            onResult(false, "Soxta GPS (Mock Location) aniqlandi! Egalik tasdig'ini yuborish uchun soxta lokatsiyani o'chiring.")
+            return
+        }
         val profile = _uiState.value.authProfile
         if (profile == null) {
             onResult(false, "Avval tizimga kiring.")
             return
         }
+        if (!store.ownerUserId.isNullOrBlank()) {
+            onResult(false, "Bu do'kon allaqachon tasdiqlangan egasiga biriktirilgan.")
+            return
+        }
+        val normalizedPhone = normalizeUzPhoneNumber(ownerPhone)
+        if (normalizedPhone.filter { it.isDigit() }.length < 7) {
+            onResult(false, "To'g'ri telefon raqamini kiriting.")
+            return
+        }
+        if (proofPhotoBytes.isEmpty()) {
+            onResult(false, "Iltimos, jonli kameradan isbot rasmini oling.")
+            return
+        }
+
         viewModelScope.launch {
-            _uiState.update { it.copy(isLinkingStore = true) }
-            val (storeLinked, storeErr) = SupabaseStoreService.linkStoreToOwner(
+            _uiState.update { it.copy(isSubmittingStoreClaim = true) }
+            val result = SupabaseStoreService.submitStoreClaimRequest(
                 storeId = store.id,
-                ownerUserId = profile.userId,
+                storeName = store.name,
+                userId = profile.userId,
+                ownerPhone = normalizedPhone,
+                ownerTelegramChatId = ownerTelegramChatId,
+                proofPhotoBytes = proofPhotoBytes,
+                proofNote = proofNote
+            )
+            if (result.isSuccess && result.claim != null) {
+                val createdClaim = result.claim
+                _uiState.update { state ->
+                    state.copy(
+                        isSubmittingStoreClaim = false,
+                        storeClaimRequests = listOf(createdClaim) + state.storeClaimRequests.filterNot {
+                            it.id == createdClaim.id || (it.storeId == createdClaim.storeId && it.isPending)
+                        },
+                        snackbarMessage = "Egalik arizangiz tekshiruvga yuborildi!"
+                    )
+                }
+                onResult(true, null)
+            } else {
+                _uiState.update { it.copy(isSubmittingStoreClaim = false) }
+                onResult(false, result.errorMessage ?: "Arizani yuborishda xatolik yuz berdi.")
+            }
+        }
+    }
+
+    fun refreshStoreTeamAndAudit(silent: Boolean = false) {
+        val stateNow = _uiState.value
+        val membership = stateNow.activeStoreMembership
+        val storeId = verifiedManagedStoreId(stateNow).orEmpty()
+        if (storeId.isBlank() || membership == null || !membership.isOwner) return
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(isFetchingTeamData = true) }
+            val (members, logs) = coroutineScope {
+                val membersDeferred = async { SupabaseStoreService.fetchStoreMembers(storeId) }
+                val logsDeferred = async { SupabaseStoreService.fetchStoreAuditLogs(storeId) }
+                membersDeferred.await() to logsDeferred.await()
+            }
+            _uiState.update { state ->
+                state.copy(
+                    isFetchingTeamData = false,
+                    storeMembers = members,
+                    storeAuditLogs = logs,
+                    snackbarMessage = if (!silent) "Jamoa va tarix yangilandi ✓" else state.snackbarMessage
+                )
+            }
+        }
+    }
+
+    fun upsertStoreAdmin(
+        targetIdentifier: String,
+        memberTitle: String,
+        canPostDeals: Boolean,
+        canManageReservations: Boolean,
+        canReplyComplaints: Boolean,
+        canViewAnalytics: Boolean,
+        maxDiscountPercent: Int,
+        dailyDealLimit: Int,
+        onResult: (Boolean, String?) -> Unit
+    ) {
+        val stateNow = _uiState.value
+        val storeId = verifiedManagedStoreId(stateNow).orEmpty()
+        if (storeId.isBlank() || stateNow.activeStoreMembership?.isOwner != true) {
+            onResult(false, "Faqat do'kon egasi admin qo'shishi yoki tahrirlashi mumkin.")
+            return
+        }
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(isSavingTeamAction = true) }
+            val (ok, err) = SupabaseStoreService.upsertStoreAdmin(
+                storeId = storeId,
+                targetIdentifier = targetIdentifier,
+                memberTitle = memberTitle,
+                canPostDeals = canPostDeals,
+                canManageReservations = canManageReservations,
+                canReplyComplaints = canReplyComplaints,
+                canViewAnalytics = canViewAnalytics,
+                maxDiscountPercent = maxDiscountPercent,
+                dailyDealLimit = dailyDealLimit
+            )
+            _uiState.update { state ->
+                state.copy(
+                    isSavingTeamAction = false,
+                    snackbarMessage = if (ok) "Admin huquqlari saqlandi ✓" else (err ?: state.snackbarMessage)
+                )
+            }
+            if (ok) {
+                refreshStoreTeamAndAudit(silent = true)
+            }
+            onResult(ok, err)
+        }
+    }
+
+    fun revokeStoreAdmin(
+        targetUserId: String,
+        deactivateRecentDeals24h: Boolean
+    ) {
+        val stateNow = _uiState.value
+        val storeId = verifiedManagedStoreId(stateNow).orEmpty()
+        if (storeId.isBlank() || stateNow.activeStoreMembership?.isOwner != true) {
+            showNotice("Faqat do'kon egasi adminni chetlata oladi.")
+            return
+        }
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(isSavingTeamAction = true) }
+            val (ok, err) = SupabaseStoreService.revokeStoreAdmin(
+                storeId = storeId,
+                targetUserId = targetUserId,
+                deactivateRecentDeals24h = deactivateRecentDeals24h
+            )
+            _uiState.update { state ->
+                state.copy(
+                    isSavingTeamAction = false,
+                    storeMembers = if (ok) state.storeMembers.filterNot { it.userId == targetUserId } else state.storeMembers,
+                    snackbarMessage = if (ok) {
+                        if (deactivateRecentDeals24h) {
+                            "Admin chetlatildi va oxirgi 24 soatdagi e'lonlari to'xtatildi."
+                        } else {
+                            "Admin chetlatildi."
+                        }
+                    } else {
+                        err ?: "Adminni chetlatib bo'lmadi."
+                    }
+                )
+            }
+            if (ok) {
+                refreshStoreTeamAndAudit(silent = true)
+                refreshSellerBusinessData(silent = true)
+                refreshRealDeals(silent = true)
+            }
+        }
+    }
+
+    fun updateStoreContacts(
+        ownerPhone: String,
+        ownerTelegramChatId: String?,
+        onResult: (Boolean, String?) -> Unit
+    ) {
+        val stateNow = _uiState.value
+        val storeId = verifiedManagedStoreId(stateNow).orEmpty()
+        if (storeId.isBlank() || stateNow.activeStoreMembership?.isOwner != true) {
+            onResult(false, "Faqat do'kon egasi aloqa ma'lumotlarini o'zgartira oladi.")
+            return
+        }
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(isSavingTeamAction = true) }
+            val (ok, err) = SupabaseStoreService.updateStoreContacts(
+                storeId = storeId,
                 ownerPhone = ownerPhone,
                 ownerTelegramChatId = ownerTelegramChatId
             )
-            if (!storeLinked) {
-                _uiState.update { it.copy(isLinkingStore = false) }
-                onResult(false, storeErr ?: "Do'konni bog'lab bo'lmadi.")
-                return@launch
-            }
-
-            val profileUpdated = SupabaseAuthService.updateManagedStoreId(store.id)
-            if (!profileUpdated) {
-                _uiState.update { it.copy(isLinkingStore = false) }
-                onResult(false, "Profilni yangilab bo'lmadi. Qayta urinib ko'ring.")
-                return@launch
-            }
-
-            val updatedProfile = profile.copy(managedStoreId = store.id, role = "seller")
-            val updatedStore = store.copy(
-                ownerPhone = ownerPhone.trim(),
-                ownerTelegramChatId = ownerTelegramChatId?.trim()?.takeIf { it.isNotBlank() },
-                isPartner = true,
-                isOwnerVerified = true
-            )
-
+            val normalizedPhone = normalizeUzPhoneNumber(ownerPhone)
+            val cleanTg = ownerTelegramChatId?.trim()?.takeIf { it.isNotBlank() }
             _uiState.update { state ->
+                val updatedStore = if (ok) {
+                    state.managedStore?.copy(
+                        ownerPhone = normalizedPhone,
+                        ownerTelegramChatId = cleanTg
+                    )
+                } else state.managedStore
                 state.copy(
-                    isLinkingStore = false,
-                    authProfile = updatedProfile,
+                    isSavingTeamAction = false,
                     managedStore = updatedStore,
-                    stores = state.stores.map { if (it.id == updatedStore.id) updatedStore else it },
-                    snackbarMessage = "${updatedStore.name} biznes kabinetga ulandi!"
+                    stores = if (ok && updatedStore != null) {
+                        state.stores.map { if (it.id == updatedStore.id) updatedStore else it }
+                    } else state.stores,
+                    snackbarMessage = if (ok) "Do'kon aloqa ma'lumotlari saqlandi ✓" else (err ?: state.snackbarMessage)
                 )
             }
-            refreshSellerBusinessData(silent = true)
-            onResult(true, null)
+            if (ok) {
+                refreshStoreTeamAndAudit(silent = true)
+            }
+            onResult(ok, err)
+        }
+    }
+
+    fun transferStoreOwnership(
+        newOwnerIdentifier: String,
+        keepOldOwnerAsAdmin: Boolean,
+        onResult: (Boolean, String?) -> Unit
+    ) {
+        val stateNow = _uiState.value
+        val storeId = verifiedManagedStoreId(stateNow).orEmpty()
+        if (storeId.isBlank() || stateNow.activeStoreMembership?.isOwner != true) {
+            onResult(false, "Faqat do'kon egasi egalikni boshqa kishiga o'tkaza oladi.")
+            return
+        }
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(isSavingTeamAction = true) }
+            val (ok, err) = SupabaseStoreService.transferStoreOwnership(
+                storeId = storeId,
+                newOwnerIdentifier = newOwnerIdentifier,
+                keepOldOwnerAsAdmin = keepOldOwnerAsAdmin
+            )
+            _uiState.update { state ->
+                state.copy(
+                    isSavingTeamAction = false,
+                    snackbarMessage = if (ok) {
+                        if (keepOldOwnerAsAdmin) {
+                            "Egalik o'tkazildi! Siz do'konda Admin bo'lib qoldingiz."
+                        } else {
+                            "Do'kon egaligi muvaffaqiyatli o'tkazildi."
+                        }
+                    } else {
+                        err ?: "Egalikni o'tkazib bo'lmadi."
+                    }
+                )
+            }
+            if (ok) {
+                refreshSellerOwnershipStatus(silent = true)
+            }
+            onResult(ok, err)
+        }
+    }
+
+    fun reviewPendingDeal(dealId: String, approve: Boolean) {
+        val stateNow = _uiState.value
+        if (stateNow.activeStoreMembership?.isOwner != true) {
+            showNotice("Faqat do'kon egasi kutilayotgan e'lonlarni tasdiqlay oladi.")
+            return
+        }
+        viewModelScope.launch {
+            val (ok, err) = SupabaseStoreService.reviewPendingDeal(dealId, approve)
+            _uiState.update { state ->
+                if (ok) {
+                    val newStatus = if (approve) "published" else "rejected"
+                    val updatedSellerDeals = state.sellerStoreDeals.map { d ->
+                        if (d.id == dealId) d.copy(approvalStatus = newStatus, isActive = approve) else d
+                    }
+                    val approvedDeal = updatedSellerDeals.firstOrNull { it.id == dealId && approve }
+                    val updatedPublicDeals = if (approvedDeal != null) {
+                        listOf(approvedDeal) + state.realDeals.filterNot { it.id == dealId }
+                    } else {
+                        state.realDeals.filterNot { it.id == dealId }
+                    }
+                    state.copy(
+                        sellerStoreDeals = updatedSellerDeals,
+                        realDeals = updatedPublicDeals,
+                        snackbarMessage = if (approve) "E'lon tasdiqlandi va xaridorlarga chiqdi ✓" else "E'lon rad etildi."
+                    )
+                } else {
+                    state.copy(snackbarMessage = err ?: "E'lon holatini yangilab bo'lmadi.")
+                }
+            }
+            if (ok) {
+                refreshStoreTeamAndAudit(silent = true)
+                refreshRealDeals(silent = true)
+            }
         }
     }
 
     fun refreshSellerBusinessData(silent: Boolean = false) {
-        val storeId = _uiState.value.authProfile?.managedStoreId?.trim().orEmpty()
-        if (storeId.isBlank()) return
+        val storeId = verifiedManagedStoreId(_uiState.value).orEmpty()
+        if (storeId.isBlank()) {
+            refreshSellerOwnershipStatus(silent = silent)
+            return
+        }
 
         viewModelScope.launch {
             _uiState.update { it.copy(isFetchingBusinessData = true) }
@@ -2294,11 +2697,41 @@ class DokonTopViewModel(application: Application) : AndroidViewModel(application
         durationHours: Int,
         onResult: (Boolean, String?) -> Unit
     ) {
-        val storeId = _uiState.value.authProfile?.managedStoreId?.trim().orEmpty()
-        val storeName = _uiState.value.managedStore?.name.orEmpty()
-        if (storeId.isBlank()) {
-            onResult(false, "Avval do'koningizni bog'lang.")
+        val stateNow = _uiState.value
+        val storeId = verifiedManagedStoreId(stateNow).orEmpty()
+        val storeName = stateNow.managedStore?.name.orEmpty()
+        val membership = stateNow.activeStoreMembership
+        val profile = stateNow.authProfile
+        if (storeId.isBlank() || membership == null) {
+            onResult(false, "Do'koningiz egaligi hali tasdiqlanmagan.")
             return
+        }
+        if (!membership.canPostDeals) {
+            onResult(false, "Sizda chegirma joylash ruxsati yo'q.")
+            return
+        }
+
+        val discountPct = if (originalPriceUzs > dealPriceUzs && originalPriceUzs > 0) {
+            (((originalPriceUzs - dealPriceUzs).toDouble() / originalPriceUzs.toDouble()) * 100.0).toInt()
+        } else 0
+
+        val todayPrefix = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
+            timeZone = TimeZone.getTimeZone("UTC")
+        }.format(Date())
+        val todayDealsCount = stateNow.sellerStoreDeals.count { deal ->
+            deal.createdAt?.startsWith(todayPrefix) == true
+        }
+        val needsOwnerApproval = membership.isAdmin &&
+            (discountPct > membership.maxDiscountPercent || todayDealsCount >= membership.dailyDealLimit)
+        val approvalStatus = if (needsOwnerApproval) "pending_owner_approval" else "published"
+
+        val actorPrefix = if (membership.isOwner) "Ega" else "Admin"
+        val actorName = profile?.fullName?.ifBlank { membership.memberTitle }?.ifBlank { "Xodim" } ?: "Xodim"
+        val actorPhone = profile?.phone?.takeIf { it.isNotBlank() }
+        val createdByLabel = if (actorPhone != null) {
+            "$actorPrefix: $actorName ($actorPhone)"
+        } else {
+            "$actorPrefix: $actorName"
         }
 
         viewModelScope.launch {
@@ -2311,18 +2744,32 @@ class DokonTopViewModel(application: Application) : AndroidViewModel(application
                 dealPriceUzs = dealPriceUzs,
                 quantityTotal = quantity,
                 unit = unit,
-                durationHours = durationHours
+                durationHours = durationHours,
+                createdByLabel = createdByLabel,
+                approvalStatus = approvalStatus
             )
             if (created != null) {
                 _uiState.update { state ->
+                    val nextPublicDeals = if (created.isPublished && created.isActive) {
+                        listOf(created) + state.realDeals.filterNot { it.id == created.id }
+                    } else {
+                        state.realDeals
+                    }
+                    val msg = if (created.isPendingOwnerApproval) {
+                        "E'lon do'kon egasining tasdig'iga yuborildi (limitdan oshgan)."
+                    } else {
+                        "Chegirma joylandi! Xaridorlarga darhol ko'rinadi."
+                    }
                     state.copy(
                         isSavingSellerDeal = false,
                         sellerStoreDeals = listOf(created) + state.sellerStoreDeals.filterNot { it.id == created.id },
-                        realDeals = listOf(created) + state.realDeals.filterNot { it.id == created.id },
-                        snackbarMessage = "Chegirma joylandi! Xaridorlarga darhol ko'rinadi."
+                        realDeals = nextPublicDeals,
+                        snackbarMessage = msg
                     )
                 }
-                refreshRealDeals(silent = true)
+                if (created.isPublished) {
+                    refreshRealDeals(silent = true)
+                }
                 onResult(true, null)
             } else {
                 _uiState.update { it.copy(isSavingSellerDeal = false) }
@@ -2332,6 +2779,10 @@ class DokonTopViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun deactivateSellerRealDeal(dealId: String) {
+        if (_uiState.value.activeStoreMembership?.canPostDeals != true) {
+            showNotice("Sizda chegirmani to'xtatish ruxsati yo'q.")
+            return
+        }
         viewModelScope.launch {
             val (ok, err) = SupabaseStoreService.deactivateRealDeal(dealId)
             _uiState.update { state ->
@@ -2351,6 +2802,10 @@ class DokonTopViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun updateSellerReservationStatus(reservationId: String, newStatus: String) {
+        if (_uiState.value.activeStoreMembership?.canManageReservations != true) {
+            showNotice("Sizda bandlovlarni boshqarish ruxsati yo'q.")
+            return
+        }
         if (reservationId.isBlank()) return
         val target = _uiState.value.sellerStoreReservations.firstOrNull { it.id == reservationId }
         viewModelScope.launch {
@@ -2405,6 +2860,10 @@ class DokonTopViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun bulkUpdateSellerReservationsStatus(reservationIds: Set<String>, newStatus: String) {
+        if (_uiState.value.activeStoreMembership?.canManageReservations != true) {
+            showNotice("Sizda bandlovlarni boshqarish ruxsati yo'q.")
+            return
+        }
         if (reservationIds.isEmpty()) return
         val now = _uiState.value.nowEpochSec
         val targets = _uiState.value.sellerStoreReservations.filter {
@@ -2474,9 +2933,13 @@ class DokonTopViewModel(application: Application) : AndroidViewModel(application
 
     fun runSellerAiDemandRadar() {
         val state = _uiState.value
-        val storeId = state.authProfile?.managedStoreId?.trim().orEmpty()
+        if (state.activeStoreMembership?.canViewAnalytics != true) {
+            showNotice("Sizda AI Radar va statistika ruxsati yo'q.")
+            return
+        }
+        val storeId = verifiedManagedStoreId(state).orEmpty()
         if (storeId.isBlank()) {
-            showNotice("Avval do'koningizni bog'lang.")
+            showNotice("Do'koningiz egaligi hali tasdiqlanmagan.")
             return
         }
 

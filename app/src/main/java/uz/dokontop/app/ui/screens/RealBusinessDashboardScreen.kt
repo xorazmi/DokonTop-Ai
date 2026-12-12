@@ -44,6 +44,8 @@ import androidx.compose.material.icons.rounded.ConfirmationNumber
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.LocalOffer
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Phone
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Schedule
@@ -94,6 +96,9 @@ import uz.dokontop.app.data.RealDeal
 import uz.dokontop.app.data.RealDealReservation
 import uz.dokontop.app.data.SellerAiRadarReport
 import uz.dokontop.app.data.Store
+import uz.dokontop.app.data.StoreAuditLog
+import uz.dokontop.app.data.StoreClaimRequest
+import uz.dokontop.app.data.StoreMember
 import uz.dokontop.app.data.UserProfile
 import uz.dokontop.app.data.formatCountdownHms
 import uz.dokontop.app.ui.components.CrispCard
@@ -102,9 +107,10 @@ import uz.dokontop.app.ui.theme.formatSom
 import kotlin.math.roundToInt
 
 private enum class BusinessSegment(val labelUz: String, val tag: String) {
-    DEALS("Chegirmalarim", "business_tab_deals"),
+    DEALS("Chegirmalar", "business_tab_deals"),
     RESERVATIONS("Bandlovlar", "business_tab_reservations"),
-    AI_RADAR("AI Radar", "business_tab_ai_radar")
+    AI_RADAR("AI Radar", "business_tab_ai_radar"),
+    TEAM("Jamoa", "business_tab_team")
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -112,22 +118,34 @@ private enum class BusinessSegment(val labelUz: String, val tag: String) {
 fun RealBusinessDashboardScreen(
     authProfile: UserProfile?,
     managedStore: Store?,
+    activeStoreMembership: StoreMember?,
+    storeMembers: List<StoreMember>,
+    storeAuditLogs: List<StoreAuditLog>,
+    storeClaimRequests: List<StoreClaimRequest>,
     sellerStoreDeals: List<RealDeal>,
     sellerStoreReservations: List<RealDealReservation>,
     isFetchingBusinessData: Boolean,
-    isLinkingStore: Boolean,
+    isFetchingTeamData: Boolean,
+    isSavingTeamAction: Boolean,
+    isFetchingClaimStatus: Boolean,
+    isSubmittingStoreClaim: Boolean,
     isSavingSellerDeal: Boolean,
     isRunningSellerAiRadar: Boolean,
+    isMockLocationDetected: Boolean,
     sellerAiRadarReport: SellerAiRadarReport?,
     nowEpochSec: Long,
     onSearchApprovedStores: (query: String, onResult: (List<Store>) -> Unit) -> Unit,
-    onLinkStore: (
+    onSubmitStoreClaim: (
         store: Store,
         ownerPhone: String,
         ownerTelegramChatId: String?,
+        proofPhotoBytes: ByteArray,
+        proofNote: String,
         onResult: (Boolean, String?) -> Unit
     ) -> Unit,
+    onRefreshOwnershipStatus: () -> Unit,
     onRefreshBusinessData: () -> Unit,
+    onRefreshTeamAndAudit: () -> Unit,
     onCreateDeal: (
         title: String,
         originalPriceUzs: Int,
@@ -138,16 +156,48 @@ fun RealBusinessDashboardScreen(
         onResult: (Boolean, String?) -> Unit
     ) -> Unit,
     onDeactivateDeal: (dealId: String) -> Unit,
+    onReviewPendingDeal: (dealId: String, approve: Boolean) -> Unit,
     onUpdateReservationStatus: (reservationId: String, newStatus: String) -> Unit,
     onBulkUpdateReservationStatus: (reservationIds: Set<String>, newStatus: String) -> Unit,
     onRunAiRadar: () -> Unit,
+    onUpsertAdmin: (
+        targetIdentifier: String,
+        memberTitle: String,
+        canPostDeals: Boolean,
+        canManageReservations: Boolean,
+        canReplyComplaints: Boolean,
+        canViewAnalytics: Boolean,
+        maxDiscountPercent: Int,
+        dailyDealLimit: Int,
+        onResult: (Boolean, String?) -> Unit
+    ) -> Unit,
+    onRevokeAdmin: (targetUserId: String, deactivateRecentDeals24h: Boolean) -> Unit,
+    onUpdateStoreContacts: (ownerPhone: String, ownerTelegramChatId: String?, onResult: (Boolean, String?) -> Unit) -> Unit,
+    onTransferOwnership: (newOwnerIdentifier: String, keepOldOwnerAsAdmin: Boolean, onResult: (Boolean, String?) -> Unit) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val hasLinkedStore = !authProfile?.managedStoreId.isNullOrBlank()
+    val hasActiveStoreAccess = authProfile != null &&
+        activeStoreMembership != null &&
+        activeStoreMembership.isActive &&
+        managedStore != null
 
-    LaunchedEffect(authProfile?.managedStoreId) {
-        if (!authProfile?.managedStoreId.isNullOrBlank()) {
-            onRefreshBusinessData()
+    val pendingClaim = remember(storeClaimRequests) {
+        storeClaimRequests.firstOrNull { it.isPending }
+    }
+    val latestRejectedClaim = remember(storeClaimRequests) {
+        storeClaimRequests.firstOrNull { it.isRejected }
+    }
+
+    LaunchedEffect(authProfile?.userId, hasActiveStoreAccess, activeStoreMembership?.role) {
+        if (authProfile != null) {
+            if (hasActiveStoreAccess) {
+                onRefreshBusinessData()
+                if (activeStoreMembership?.isOwner == true) {
+                    onRefreshTeamAndAudit()
+                }
+            } else {
+                onRefreshOwnershipStatus()
+            }
         }
     }
 
@@ -156,396 +206,58 @@ fun RealBusinessDashboardScreen(
             .fillMaxSize()
             .background(DokonColors.CanvasBackground)
     ) {
-        if (!hasLinkedStore) {
-            StoreLinkingOnboardingView(
-                authProfile = authProfile,
-                isLinkingStore = isLinkingStore,
-                onSearchApprovedStores = onSearchApprovedStores,
-                onLinkStore = onLinkStore
-            )
-        } else {
-            LinkedBusinessWorkspace(
-                managedStore = managedStore,
-                sellerStoreDeals = sellerStoreDeals,
-                sellerStoreReservations = sellerStoreReservations,
-                isFetchingBusinessData = isFetchingBusinessData,
-                isSavingSellerDeal = isSavingSellerDeal,
-                isRunningSellerAiRadar = isRunningSellerAiRadar,
-                sellerAiRadarReport = sellerAiRadarReport,
-                nowEpochSec = nowEpochSec,
-                onRefreshBusinessData = onRefreshBusinessData,
-                onCreateDeal = onCreateDeal,
-                onDeactivateDeal = onDeactivateDeal,
-                onUpdateReservationStatus = onUpdateReservationStatus,
-                onBulkUpdateReservationStatus = onBulkUpdateReservationStatus,
-                onRunAiRadar = onRunAiRadar
-            )
-        }
-    }
-}
-
-@Composable
-private fun StoreLinkingOnboardingView(
-    authProfile: UserProfile?,
-    isLinkingStore: Boolean,
-    onSearchApprovedStores: (query: String, onResult: (List<Store>) -> Unit) -> Unit,
-    onLinkStore: (
-        store: Store,
-        ownerPhone: String,
-        ownerTelegramChatId: String?,
-        onResult: (Boolean, String?) -> Unit
-    ) -> Unit
-) {
-    var searchQuery by remember { mutableStateOf("") }
-    var candidateStores by remember { mutableStateOf<List<Store>>(emptyList()) }
-    var isSearching by remember { mutableStateOf(false) }
-    var selectedStore by remember { mutableStateOf<Store?>(null) }
-    var ownerPhone by remember(authProfile?.phone) {
-        mutableStateOf(authProfile?.phone.orEmpty().ifBlank { "+998 " })
-    }
-    var ownerTelegramChatId by remember { mutableStateOf("") }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
-
-    LaunchedEffect(Unit) {
-        isSearching = true
-        onSearchApprovedStores("") { results ->
-            candidateStores = results
-            isSearching = false
-        }
-    }
-
-    LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .statusBarsPadding(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 124.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    text = "Biznes kabinet",
-                    style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.ExtraBold),
-                    color = DokonColors.TextPrimary
-                )
-                Text(
-                    text = "Tasdiqlangan do'koningizni tanlab, boshqaruvga ulang",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = DokonColors.TextSecondary
+        when {
+            hasActiveStoreAccess -> {
+                LinkedBusinessWorkspace(
+                    managedStore = managedStore,
+                    activeStoreMembership = activeStoreMembership!!,
+                    storeMembers = storeMembers,
+                    storeAuditLogs = storeAuditLogs,
+                    sellerStoreDeals = sellerStoreDeals,
+                    sellerStoreReservations = sellerStoreReservations,
+                    isFetchingBusinessData = isFetchingBusinessData,
+                    isFetchingTeamData = isFetchingTeamData,
+                    isSavingTeamAction = isSavingTeamAction,
+                    isSavingSellerDeal = isSavingSellerDeal,
+                    isRunningSellerAiRadar = isRunningSellerAiRadar,
+                    sellerAiRadarReport = sellerAiRadarReport,
+                    nowEpochSec = nowEpochSec,
+                    onRefreshBusinessData = onRefreshBusinessData,
+                    onRefreshTeamAndAudit = onRefreshTeamAndAudit,
+                    onCreateDeal = onCreateDeal,
+                    onDeactivateDeal = onDeactivateDeal,
+                    onReviewPendingDeal = onReviewPendingDeal,
+                    onUpdateReservationStatus = onUpdateReservationStatus,
+                    onBulkUpdateReservationStatus = onBulkUpdateReservationStatus,
+                    onRunAiRadar = onRunAiRadar,
+                    onUpsertAdmin = onUpsertAdmin,
+                    onRevokeAdmin = onRevokeAdmin,
+                    onUpdateStoreContacts = onUpdateStoreContacts,
+                    onTransferOwnership = onTransferOwnership
                 )
             }
-        }
 
-        // Step 1: Search & Pick Approved Store
-        item {
-            CrispCard(
-                modifier = Modifier.fillMaxWidth(),
-                cornerRadius = 22.dp
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Text(
-                        text = "1. Do'koningizni toping",
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                        color = DokonColors.TextPrimary
-                    )
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        OutlinedTextField(
-                            value = searchQuery,
-                            onValueChange = { searchQuery = it },
-                            placeholder = { Text("Do'kon nomi...") },
-                            leadingIcon = {
-                                Icon(Icons.Rounded.Search, contentDescription = null, tint = DokonColors.TextSecondary)
-                            },
-                            trailingIcon = {
-                                if (searchQuery.isNotEmpty()) {
-                                    IconButton(
-                                        onClick = {
-                                            searchQuery = ""
-                                            isSearching = true
-                                            onSearchApprovedStores("") {
-                                                candidateStores = it
-                                                isSearching = false
-                                            }
-                                        }
-                                    ) {
-                                        Icon(Icons.Rounded.Close, contentDescription = "Tozalash")
-                                    }
-                                }
-                            },
-                            singleLine = true,
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("business_link_search_input")
-                        )
-                        Button(
-                            onClick = {
-                                isSearching = true
-                                errorMessage = null
-                                onSearchApprovedStores(searchQuery) { results ->
-                                    candidateStores = results
-                                    isSearching = false
-                                }
-                            },
-                            shape = RoundedCornerShape(14.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = DokonColors.JetBlack,
-                                contentColor = Color.White
-                            ),
-                            contentPadding = PaddingValues(horizontal = 14.dp),
-                            modifier = Modifier
-                                .height(54.dp)
-                                .testTag("business_link_search_button")
-                        ) {
-                            Text("Izlash", style = MaterialTheme.typography.labelLarge)
-                        }
-                    }
-
-                    if (isSearching) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 12.dp),
-                            horizontalArrangement = Arrangement.Center,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            CircularProgressIndicator(
-                                strokeWidth = 2.dp,
-                                color = DokonColors.JetBlack,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = "Do'konlar yuklanmoqda...",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = DokonColors.TextSecondary
-                            )
-                        }
-                    } else if (candidateStores.isEmpty()) {
-                        Text(
-                            text = "Tasdiqlangan do'kon topilmadi. Boshqa nom bilan izlab ko'ring.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = DokonColors.TextSecondary,
-                            modifier = Modifier.padding(vertical = 6.dp)
-                        )
-                    } else {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            candidateStores.take(12).forEach { store ->
-                                val isPicked = selectedStore?.id == store.id
-                                Surface(
-                                    onClick = {
-                                        selectedStore = store
-                                        errorMessage = null
-                                    },
-                                    shape = RoundedCornerShape(14.dp),
-                                    color = if (isPicked) DokonColors.SoftRoseTint else DokonColors.SubtleSurface,
-                                    border = BorderStroke(
-                                        if (isPicked) 1.5.dp else 1.dp,
-                                        if (isPicked) DokonColors.BrandRose else DokonColors.CardBorder
-                                    ),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("business_pick_store_${store.id}")
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Storefront,
-                                            contentDescription = null,
-                                            tint = if (isPicked) DokonColors.BrandRose else DokonColors.TextSecondary,
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = store.name,
-                                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                                color = DokonColors.TextPrimary,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            val subtitle = listOf(store.storeType, store.address.ifBlank { store.effectiveLandmarkNote })
-                                                .filter { it.isNotBlank() }
-                                                .joinToString(" · ")
-                                            if (subtitle.isNotBlank()) {
-                                                Text(
-                                                    text = subtitle,
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = DokonColors.TextSecondary,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                            }
-                                        }
-                                        if (isPicked) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.CheckCircle,
-                                                contentDescription = "Tanlangan",
-                                                tint = DokonColors.BrandRose,
-                                                modifier = Modifier.size(20.dp)
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+            pendingClaim != null -> {
+                PendingClaimStatusView(
+                    pendingClaim = pendingClaim,
+                    isRefreshing = isFetchingClaimStatus,
+                    onRefreshStatus = onRefreshOwnershipStatus
+                )
             }
-        }
 
-        // Step 2: Owner Contact Details & Link Button
-        item {
-            CrispCard(
-                modifier = Modifier.fillMaxWidth(),
-                cornerRadius = 22.dp
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Text(
-                        text = "2. Aloqa ma'lumotlari",
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                        color = DokonColors.TextPrimary
-                    )
+            isFetchingClaimStatus && storeClaimRequests.isEmpty() -> {
+                BusinessOwnershipCheckingView()
+            }
 
-                    selectedStore?.let { picked ->
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = DokonColors.QualityGreenSoft,
-                            border = BorderStroke(1.dp, DokonColors.QualityGreenBorder),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Verified,
-                                    contentDescription = null,
-                                    tint = DokonColors.QualityGreenDark,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Text(
-                                    text = "Tanlangan do'kon: ${picked.name}",
-                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                    color = DokonColors.QualityGreenDark,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                    }
-
-                    OutlinedTextField(
-                        value = ownerPhone,
-                        onValueChange = {
-                            ownerPhone = it
-                            errorMessage = null
-                        },
-                        label = { Text("Do'kon egasi telefoni") },
-                        placeholder = { Text("+998 90 123 45 67") },
-                        leadingIcon = {
-                            Icon(Icons.Rounded.Phone, contentDescription = null, tint = DokonColors.TextSecondary)
-                        },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-                        singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("business_owner_phone_input")
-                    )
-
-                    OutlinedTextField(
-                        value = ownerTelegramChatId,
-                        onValueChange = { ownerTelegramChatId = it },
-                        label = { Text("Telegram Chat ID (ixtiyoriy)") },
-                        placeholder = { Text("Masalan: 123456789") },
-                        leadingIcon = {
-                            Icon(Icons.Rounded.Send, contentDescription = null, tint = DokonColors.TextSecondary)
-                        },
-                        supportingText = {
-                            Text("Xaridor band qilganda Telegram orqali xabar olish uchun")
-                        },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("business_owner_tg_input")
-                    )
-
-                    errorMessage?.let { err ->
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = DokonColors.SoftRoseTint,
-                            border = BorderStroke(1.dp, DokonColors.SoftRoseBorder),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(
-                                text = err,
-                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-                                color = DokonColors.DangerRed,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
-                            )
-                        }
-                    }
-
-                    Button(
-                        onClick = {
-                            val store = selectedStore
-                            if (store == null) {
-                                errorMessage = "Avval ro'yxatdan do'koningizni tanlang."
-                                return@Button
-                            }
-                            if (ownerPhone.filter { it.isDigit() }.length < 7) {
-                                errorMessage = "To'g'ri telefon raqamini kiriting."
-                                return@Button
-                            }
-                            errorMessage = null
-                            onLinkStore(store, ownerPhone, ownerTelegramChatId.takeIf { it.isNotBlank() }) { ok, msg ->
-                                if (!ok) errorMessage = msg ?: "Do'konni bog'lab bo'lmadi."
-                            }
-                        },
-                        enabled = !isLinkingStore,
-                        shape = RoundedCornerShape(16.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = DokonColors.BrandRose,
-                            contentColor = Color.White
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(52.dp)
-                            .testTag("business_link_store_button")
-                    ) {
-                        if (isLinkingStore) {
-                            CircularProgressIndicator(
-                                strokeWidth = 2.2.dp,
-                                color = Color.White,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Text("Bog'lanmoqda...", style = MaterialTheme.typography.labelLarge)
-                        } else {
-                            Text(
-                                text = "Do'konni bog'lash",
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
-                            )
-                        }
-                    }
-                }
+            else -> {
+                StoreClaimOnboardingView(
+                    authProfile = authProfile,
+                    latestRejectedClaim = latestRejectedClaim,
+                    isSubmittingClaim = isSubmittingStoreClaim,
+                    isMockLocationDetected = isMockLocationDetected,
+                    onSearchApprovedStores = onSearchApprovedStores,
+                    onSubmitStoreClaim = onSubmitStoreClaim
+                )
             }
         }
     }
@@ -555,14 +267,20 @@ private fun StoreLinkingOnboardingView(
 @Composable
 private fun LinkedBusinessWorkspace(
     managedStore: Store?,
+    activeStoreMembership: StoreMember,
+    storeMembers: List<StoreMember>,
+    storeAuditLogs: List<StoreAuditLog>,
     sellerStoreDeals: List<RealDeal>,
     sellerStoreReservations: List<RealDealReservation>,
     isFetchingBusinessData: Boolean,
+    isFetchingTeamData: Boolean,
+    isSavingTeamAction: Boolean,
     isSavingSellerDeal: Boolean,
     isRunningSellerAiRadar: Boolean,
     sellerAiRadarReport: SellerAiRadarReport?,
     nowEpochSec: Long,
     onRefreshBusinessData: () -> Unit,
+    onRefreshTeamAndAudit: () -> Unit,
     onCreateDeal: (
         title: String,
         originalPriceUzs: Int,
@@ -573,16 +291,71 @@ private fun LinkedBusinessWorkspace(
         onResult: (Boolean, String?) -> Unit
     ) -> Unit,
     onDeactivateDeal: (dealId: String) -> Unit,
+    onReviewPendingDeal: (dealId: String, approve: Boolean) -> Unit,
     onUpdateReservationStatus: (reservationId: String, newStatus: String) -> Unit,
     onBulkUpdateReservationStatus: (reservationIds: Set<String>, newStatus: String) -> Unit,
-    onRunAiRadar: () -> Unit
+    onRunAiRadar: () -> Unit,
+    onUpsertAdmin: (
+        targetIdentifier: String,
+        memberTitle: String,
+        canPostDeals: Boolean,
+        canManageReservations: Boolean,
+        canReplyComplaints: Boolean,
+        canViewAnalytics: Boolean,
+        maxDiscountPercent: Int,
+        dailyDealLimit: Int,
+        onResult: (Boolean, String?) -> Unit
+    ) -> Unit,
+    onRevokeAdmin: (targetUserId: String, deactivateRecentDeals24h: Boolean) -> Unit,
+    onUpdateStoreContacts: (ownerPhone: String, ownerTelegramChatId: String?, onResult: (Boolean, String?) -> Unit) -> Unit,
+    onTransferOwnership: (newOwnerIdentifier: String, keepOldOwnerAsAdmin: Boolean, onResult: (Boolean, String?) -> Unit) -> Unit
 ) {
+    val visibleSegments = remember(activeStoreMembership.isOwner) {
+        if (activeStoreMembership.isOwner) {
+            listOf(
+                BusinessSegment.DEALS,
+                BusinessSegment.RESERVATIONS,
+                BusinessSegment.AI_RADAR,
+                BusinessSegment.TEAM
+            )
+        } else {
+            listOf(
+                BusinessSegment.DEALS,
+                BusinessSegment.RESERVATIONS,
+                BusinessSegment.AI_RADAR
+            )
+        }
+    }
+
     var selectedSegment by remember { mutableStateOf(BusinessSegment.DEALS) }
     var showCreateDealSheet by remember { mutableStateOf(false) }
     var isMultiSelectMode by remember { mutableStateOf(false) }
     var selectedReservationIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var showBulkConfirmDialog by remember { mutableStateOf(false) }
     var isArchiveExpanded by remember { mutableStateOf(true) }
+
+    LaunchedEffect(visibleSegments) {
+        if (selectedSegment !in visibleSegments) {
+            selectedSegment = BusinessSegment.DEALS
+        }
+    }
+
+    LaunchedEffect(selectedSegment, activeStoreMembership.isOwner) {
+        if (selectedSegment == BusinessSegment.TEAM && activeStoreMembership.isOwner) {
+            onRefreshTeamAndAudit()
+        }
+    }
+
+    val pendingOwnerApprovalDeals = remember(sellerStoreDeals) {
+        sellerStoreDeals.filter { it.isPendingOwnerApproval }
+    }
+    val regularStoreDeals = remember(sellerStoreDeals, activeStoreMembership.isOwner) {
+        if (activeStoreMembership.isOwner) {
+            sellerStoreDeals.filterNot { it.isPendingOwnerApproval }
+        } else {
+            sellerStoreDeals
+        }
+    }
 
     val activePendingReservations = remember(sellerStoreReservations, nowEpochSec) {
         sellerStoreReservations.filter { it.isActivePending(nowEpochSec) }
@@ -641,20 +414,34 @@ private fun LinkedBusinessWorkspace(
                         )
                         Surface(
                             shape = CircleShape,
-                            color = DokonColors.QualityGreenSoft,
-                            border = BorderStroke(1.dp, DokonColors.QualityGreenBorder)
+                            color = if (activeStoreMembership.isOwner) DokonColors.QualityGreenSoft else DokonColors.SoftRoseTint,
+                            border = BorderStroke(
+                                1.dp,
+                                if (activeStoreMembership.isOwner) DokonColors.QualityGreenBorder else DokonColors.SoftRoseBorder
+                            )
                         ) {
                             Text(
-                                text = "Hamkor",
+                                text = if (activeStoreMembership.isOwner) {
+                                    "Ega"
+                                } else {
+                                    activeStoreMembership.memberTitle.ifBlank { "Admin" }
+                                },
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                color = DokonColors.QualityGreenDark,
+                                color = if (activeStoreMembership.isOwner) DokonColors.QualityGreenDark else DokonColors.BrandRose,
+                                maxLines = 1,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                             )
                         }
                     }
                     val subtitle = managedStore?.address?.ifBlank { managedStore.effectiveLandmarkNote }.orEmpty()
                     Text(
-                        text = subtitle.ifBlank { "Haqiqiy sotuv va chegirma boshqaruvi" },
+                        text = subtitle.ifBlank {
+                            if (activeStoreMembership.isOwner) {
+                                "Do'kon egasi · To'liq boshqaruv"
+                            } else {
+                                "Admin · Cheklangan ruxsatlar"
+                            }
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = DokonColors.TextSecondary,
                         maxLines = 1,
@@ -665,8 +452,19 @@ private fun LinkedBusinessWorkspace(
                 if (selectedSegment != BusinessSegment.AI_RADAR) {
                     Spacer(modifier = Modifier.width(8.dp))
 
+                    val isRefreshingTop = if (selectedSegment == BusinessSegment.TEAM) {
+                        isFetchingTeamData
+                    } else {
+                        isFetchingBusinessData
+                    }
                     Surface(
-                        onClick = onRefreshBusinessData,
+                        onClick = {
+                            if (selectedSegment == BusinessSegment.TEAM) {
+                                onRefreshTeamAndAudit()
+                            } else {
+                                onRefreshBusinessData()
+                            }
+                        },
                         shape = CircleShape,
                         color = DokonColors.CardSurface,
                         border = BorderStroke(1.dp, DokonColors.CardBorder),
@@ -675,7 +473,7 @@ private fun LinkedBusinessWorkspace(
                             .testTag("business_refresh_button")
                     ) {
                         Box(contentAlignment = Alignment.Center) {
-                            if (isFetchingBusinessData) {
+                            if (isRefreshingTop) {
                                 CircularProgressIndicator(
                                     strokeWidth = 2.dp,
                                     color = DokonColors.JetBlack,
@@ -695,7 +493,7 @@ private fun LinkedBusinessWorkspace(
             }
         }
 
-        // 3-Segment Clean Pill Switcher
+        // Segment Pill Switcher (Owner gets 4th "Jamoa" tab; Admin gets 3 tabs with lock icons on restricted ones)
         item {
             Row(
                 modifier = Modifier
@@ -707,8 +505,14 @@ private fun LinkedBusinessWorkspace(
                     .padding(4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                BusinessSegment.entries.forEach { segment ->
+                visibleSegments.forEach { segment ->
                     val selected = selectedSegment == segment
+                    val isLocked = when (segment) {
+                        BusinessSegment.DEALS -> !activeStoreMembership.canPostDeals
+                        BusinessSegment.RESERVATIONS -> !activeStoreMembership.canManageReservations
+                        BusinessSegment.AI_RADAR -> !activeStoreMembership.canViewAnalytics
+                        BusinessSegment.TEAM -> !activeStoreMembership.isOwner
+                    }
                     Box(
                         modifier = Modifier
                             .weight(1f)
@@ -719,15 +523,29 @@ private fun LinkedBusinessWorkspace(
                             .testTag(segment.tag),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text(
-                            text = segment.labelUz,
-                            style = MaterialTheme.typography.labelMedium.copy(
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold
-                            ),
-                            color = if (selected) Color.White else DokonColors.TextSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                            modifier = Modifier.padding(horizontal = 4.dp)
+                        ) {
+                            if (isLocked) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Lock,
+                                    contentDescription = "Cheklangan",
+                                    tint = if (selected) Color.White else DokonColors.TextTertiary,
+                                    modifier = Modifier.size(12.dp)
+                                )
+                            }
+                            Text(
+                                text = segment.labelUz,
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold
+                                ),
+                                color = if (selected) Color.White else DokonColors.TextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
             }
@@ -736,48 +554,84 @@ private fun LinkedBusinessWorkspace(
         // Segment Content
         when (selectedSegment) {
             BusinessSegment.DEALS -> {
-                item {
-                    Button(
-                        onClick = { showCreateDealSheet = true },
-                        shape = RoundedCornerShape(16.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = DokonColors.BrandRose,
-                            contentColor = Color.White
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(52.dp)
-                            .testTag("business_add_deal_button")
-                    ) {
-                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(20.dp))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "Yangi chegirma qo'shish",
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
-                        )
-                    }
-                }
-
-                if (sellerStoreDeals.isEmpty() && !isFetchingBusinessData) {
+                if (!activeStoreMembership.canPostDeals) {
                     item {
-                        BusinessEmptyCard(
-                            icon = Icons.Rounded.LocalOffer,
-                            title = "Hozircha chegirmalar yo'q",
-                            body = "Yangi chegirma qo'shsangiz, u darhol barcha xaridorlarga Chegirmalar bo'limida ko'rinadi."
+                        LockedBusinessPermissionCard(
+                            title = "Chegirmalar bo'limi yopiq",
+                            body = "Do'kon egasi sizga chegirma joylash va boshqarish ruxsatini hali bermagan."
                         )
                     }
                 } else {
-                    items(sellerStoreDeals, key = { it.id }) { deal ->
-                        SellerDealCard(
-                            deal = deal,
-                            onDeactivate = { onDeactivateDeal(deal.id) }
-                        )
+                    item {
+                        Button(
+                            onClick = { showCreateDealSheet = true },
+                            shape = RoundedCornerShape(16.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = DokonColors.BrandRose,
+                                contentColor = Color.White
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(52.dp)
+                                .testTag("business_add_deal_button")
+                        ) {
+                            Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(20.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Yangi chegirma qo'shish",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                            )
+                        }
+                    }
+
+                    // Owner-only Pending Approval Block (for admin deals exceeding maxDiscountPercent or dailyDealLimit)
+                    if (activeStoreMembership.isOwner && pendingOwnerApprovalDeals.isNotEmpty()) {
+                        item {
+                            Text(
+                                text = "Tasdiq kutilayotgan e'lonlar (${pendingOwnerApprovalDeals.size})",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                color = DokonColors.AmberDark,
+                                modifier = Modifier.padding(horizontal = 2.dp, vertical = 2.dp)
+                            )
+                        }
+                        items(pendingOwnerApprovalDeals, key = { "pending_${it.id}" }) { pendingDeal ->
+                            PendingOwnerApprovalDealCard(
+                                deal = pendingDeal,
+                                onApprove = { onReviewPendingDeal(pendingDeal.id, true) },
+                                onReject = { onReviewPendingDeal(pendingDeal.id, false) }
+                            )
+                        }
+                    }
+
+                    if (regularStoreDeals.isEmpty() && pendingOwnerApprovalDeals.isEmpty() && !isFetchingBusinessData) {
+                        item {
+                            BusinessEmptyCard(
+                                icon = Icons.Rounded.LocalOffer,
+                                title = "Hozircha chegirmalar yo'q",
+                                body = "Yangi chegirma qo'shsangiz, u darhol barcha xaridorlarga Chegirmalar bo'limida ko'rinadi."
+                            )
+                        }
+                    } else if (regularStoreDeals.isNotEmpty()) {
+                        items(regularStoreDeals, key = { it.id }) { deal ->
+                            SellerDealCard(
+                                deal = deal,
+                                showAuthorTrace = activeStoreMembership.isOwner,
+                                onDeactivate = { onDeactivateDeal(deal.id) }
+                            )
+                        }
                     }
                 }
             }
 
             BusinessSegment.RESERVATIONS -> {
-                if (sellerStoreReservations.isEmpty() && !isFetchingBusinessData) {
+                if (!activeStoreMembership.canManageReservations) {
+                    item {
+                        LockedBusinessPermissionCard(
+                            title = "Bandlovlar bo'limi yopiq",
+                            body = "Do'kon egasi sizga xaridorlar bandlovlarini boshqarish ruxsatini hali bermagan."
+                        )
+                    }
+                } else if (sellerStoreReservations.isEmpty() && !isFetchingBusinessData) {
                     item {
                         BusinessEmptyCard(
                             icon = Icons.Rounded.ConfirmationNumber,
@@ -1017,6 +871,14 @@ private fun LinkedBusinessWorkspace(
             }
 
             BusinessSegment.AI_RADAR -> {
+                if (!activeStoreMembership.canViewAnalytics) {
+                    item {
+                        LockedBusinessPermissionCard(
+                            title = "AI Radar va statistika yopiq",
+                            body = "Do'kon egasi sizga hududiy talab tahlili va statistika ruxsatini hali bermagan."
+                        )
+                    }
+                } else {
                 item {
                     CrispCard(
                         modifier = Modifier.fillMaxWidth(),
@@ -1226,12 +1088,40 @@ private fun LinkedBusinessWorkspace(
                         }
                     }
                 }
+                }
+            }
+
+            BusinessSegment.TEAM -> {
+                if (activeStoreMembership.isOwner) {
+                    item {
+                        OwnerTeamAndSettingsContent(
+                            managedStore = managedStore,
+                            storeMembers = storeMembers,
+                            storeAuditLogs = storeAuditLogs,
+                            isFetchingTeamData = isFetchingTeamData,
+                            isSavingTeamAction = isSavingTeamAction,
+                            onRefreshTeamAndAudit = onRefreshTeamAndAudit,
+                            onUpsertAdmin = onUpsertAdmin,
+                            onRevokeAdmin = onRevokeAdmin,
+                            onUpdateStoreContacts = onUpdateStoreContacts,
+                            onTransferOwnership = onTransferOwnership
+                        )
+                    }
+                } else {
+                    item {
+                        LockedBusinessPermissionCard(
+                            title = "Faqat do'kon egasi uchun",
+                            body = "Jamoa, harakatlar tarixi va sozlamalar faqat do'kon egasiga ko'rinadi."
+                        )
+                    }
+                }
             }
         }
     }
 
     if (showCreateDealSheet) {
         CreateSellerDealBottomSheet(
+            activeStoreMembership = activeStoreMembership,
             isSaving = isSavingSellerDeal,
             onDismiss = { showCreateDealSheet = false },
             onSave = { title, oldPrice, dealPrice, qty, unit, hours, onResult ->
@@ -1305,9 +1195,27 @@ private fun LinkedBusinessWorkspace(
 @Composable
 private fun SellerDealCard(
     deal: RealDeal,
+    showAuthorTrace: Boolean,
     onDeactivate: () -> Unit
 ) {
-    val isLive = deal.isActive && deal.quantityLeft > 0
+    val isLive = deal.isActive && deal.quantityLeft > 0 && deal.isPublished
+    val isPendingApproval = deal.isPendingOwnerApproval
+    val statusText = when {
+        isPendingApproval -> "Tasdiq kutilmoqda"
+        isLive -> "Faol"
+        else -> "To'xtatilgan"
+    }
+    val statusBg = when {
+        isPendingApproval -> DokonColors.AmberSoft
+        isLive -> DokonColors.QualityGreenSoft
+        else -> DokonColors.SubtleSurface
+    }
+    val statusFg = when {
+        isPendingApproval -> DokonColors.AmberDark
+        isLive -> DokonColors.QualityGreenDark
+        else -> DokonColors.TextSecondary
+    }
+
     CrispCard(
         modifier = Modifier.fillMaxWidth(),
         cornerRadius = 18.dp
@@ -1332,12 +1240,12 @@ private fun SellerDealCard(
                 Spacer(modifier = Modifier.width(8.dp))
                 Surface(
                     shape = CircleShape,
-                    color = if (isLive) DokonColors.QualityGreenSoft else DokonColors.SubtleSurface
+                    color = statusBg
                 ) {
                     Text(
-                        text = if (isLive) "Faol" else "To'xtatilgan",
+                        text = statusText,
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                        color = if (isLive) DokonColors.QualityGreenDark else DokonColors.TextSecondary,
+                        color = statusFg,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                     )
                 }
@@ -1380,6 +1288,35 @@ private fun SellerDealCard(
                 }
             }
 
+            // Owner-only author trace (NEVER shown to shoppers or non-owners)
+            if (showAuthorTrace && !deal.createdByLabel.isNullOrBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = DokonColors.SubtleSurface,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Person,
+                            contentDescription = null,
+                            tint = DokonColors.TextSecondary,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = deal.createdByLabel,
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = DokonColors.TextSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -1391,7 +1328,7 @@ private fun SellerDealCard(
                     color = DokonColors.TextSecondary
                 )
 
-                if (deal.isActive) {
+                if (deal.isActive && !isPendingApproval) {
                     OutlinedButton(
                         onClick = onDeactivate,
                         shape = RoundedCornerShape(12.dp),
@@ -1846,6 +1783,7 @@ private fun BusinessEmptyCard(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun CreateSellerDealBottomSheet(
+    activeStoreMembership: StoreMember,
     isSaving: Boolean,
     onDismiss: () -> Unit,
     onSave: (
@@ -1872,6 +1810,8 @@ private fun CreateSellerDealBottomSheet(
     val previewDiscountPct = if (oldPriceInt > dealPriceInt && dealPriceInt > 0) {
         (((oldPriceInt - dealPriceInt).toDouble() / oldPriceInt.toDouble()) * 100.0).toInt()
     } else 0
+    val exceedsAdminDiscountLimit = activeStoreMembership.isAdmin &&
+        previewDiscountPct > activeStoreMembership.maxDiscountPercent
 
     ModalBottomSheet(
         onDismissRequest = { if (!isSaving) onDismiss() },
@@ -1945,13 +1885,20 @@ private fun CreateSellerDealBottomSheet(
             if (previewDiscountPct > 0) {
                 Surface(
                     shape = RoundedCornerShape(10.dp),
-                    color = DokonColors.QualityGreenSoft,
-                    border = BorderStroke(1.dp, DokonColors.QualityGreenBorder)
+                    color = if (exceedsAdminDiscountLimit) DokonColors.AmberSoft else DokonColors.QualityGreenSoft,
+                    border = BorderStroke(
+                        1.dp,
+                        if (exceedsAdminDiscountLimit) DokonColors.AmberBorder else DokonColors.QualityGreenBorder
+                    )
                 ) {
                     Text(
-                        text = "Chegirma: -$previewDiscountPct% (${formatSom(oldPriceInt - dealPriceInt)} tejash)",
+                        text = if (exceedsAdminDiscountLimit) {
+                            "Chegirma: -$previewDiscountPct% (limit ${activeStoreMembership.maxDiscountPercent}% dan yuqori — do'kon egasi tasdig'iga yuboriladi)"
+                        } else {
+                            "Chegirma: -$previewDiscountPct% (${formatSom(oldPriceInt - dealPriceInt)} tejash)"
+                        },
                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                        color = DokonColors.QualityGreenDark,
+                        color = if (exceedsAdminDiscountLimit) DokonColors.AmberDark else DokonColors.QualityGreenDark,
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                     )
                 }

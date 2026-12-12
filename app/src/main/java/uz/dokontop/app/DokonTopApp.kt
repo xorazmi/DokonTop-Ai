@@ -129,12 +129,14 @@ fun DokonTopApp(
     }
 
     val isSellerSignedIn = uiState.authProfile?.isSeller == true
-    val visibleTabs = remember(isSellerSignedIn) {
+    val hasActiveBusinessAccess = uiState.activeStoreMembership?.isActive == true
+    val showBusinessTab = FeatureFlags.ENABLE_BUSINESS_DASHBOARD && (isSellerSignedIn || hasActiveBusinessAccess)
+    val visibleTabs = remember(showBusinessTab) {
         buildList {
             if (FeatureFlags.hasAnyLegacyShopperExtras) add(ShopperTab.HOME)
             if (FeatureFlags.ENABLE_REAL_AI_MAP) add(ShopperTab.MAP)
             if (FeatureFlags.ENABLE_REAL_DEALS) add(ShopperTab.DEALS)
-            if (FeatureFlags.ENABLE_BUSINESS_DASHBOARD && isSellerSignedIn) add(ShopperTab.BUSINESS)
+            if (showBusinessTab) add(ShopperTab.BUSINESS)
             if (FeatureFlags.ENABLE_SMART_BASKET) add(ShopperTab.CART)
             if (FeatureFlags.ENABLE_PROFILE_AUTH || FeatureFlags.hasAnyLegacyShopperExtras) add(ShopperTab.PROFILE)
         }
@@ -317,8 +319,8 @@ fun DokonTopApp(
                                 )
                             }
                         },
-                        onLocationDetected = { lat, lng, isLive, forceRecenter ->
-                            viewModel.updateUserLocation(lat, lng, isLive, forceRecenter)
+                        onLocationDetected = { lat, lng, isLive, forceRecenter, isMocked ->
+                            viewModel.updateUserLocation(lat, lng, isLive, forceRecenter, isMocked)
                         },
                         onRefreshNearbyStores = { lat, lng ->
                             viewModel.refreshNearbyStores(lat, lng, silent = false)
@@ -349,6 +351,12 @@ fun DokonTopApp(
                     val defaultBuyerPhone = remember(uiState.authProfile?.phone, uiState.buyerReservations, uiState.realDealReservations) {
                         viewModel.getDefaultBuyerPhone()
                     }
+                    val verifiedManagedStoreId = uiState.activeStoreMembership
+                        ?.takeIf { it.isActive }
+                        ?.storeId
+                        ?: uiState.managedStore
+                            ?.takeIf { it.ownerUserId == uiState.authProfile?.userId && it.isOwnerVerified }
+                            ?.id
                     RealDealsScreen(
                         realDeals = uiState.realDeals,
                         reservations = uiState.realDealReservations,
@@ -361,7 +369,7 @@ fun DokonTopApp(
                         onReserveDeal = { deal, buyerPhone, quantity, onResult ->
                             viewModel.reserveRealDeal(deal, buyerPhone, quantity, onResult)
                         },
-                        managedStoreId = uiState.authProfile?.managedStoreId,
+                        managedStoreId = verifiedManagedStoreId,
                         defaultBuyerPhone = defaultBuyerPhone,
                         onManageOwnStore = if (ShopperTab.BUSINESS in visibleTabs) {
                             { currentTab = ShopperTab.BUSINESS }
@@ -370,25 +378,42 @@ fun DokonTopApp(
                 }
 
                 ShopperTab.BUSINESS -> {
-                    if (FeatureFlags.ENABLE_BUSINESS_DASHBOARD && isSellerSignedIn) {
+                    if (showBusinessTab) {
                         RealBusinessDashboardScreen(
                             authProfile = uiState.authProfile,
                             managedStore = uiState.managedStore,
+                            activeStoreMembership = uiState.activeStoreMembership,
+                            storeMembers = uiState.storeMembers,
+                            storeAuditLogs = uiState.storeAuditLogs,
+                            storeClaimRequests = uiState.storeClaimRequests,
                             sellerStoreDeals = uiState.sellerStoreDeals,
                             sellerStoreReservations = uiState.sellerStoreReservations,
                             isFetchingBusinessData = uiState.isFetchingBusinessData,
-                            isLinkingStore = uiState.isLinkingStore,
+                            isFetchingTeamData = uiState.isFetchingTeamData,
+                            isSavingTeamAction = uiState.isSavingTeamAction,
+                            isFetchingClaimStatus = uiState.isFetchingClaimStatus,
+                            isSubmittingStoreClaim = uiState.isSubmittingStoreClaim,
                             isSavingSellerDeal = uiState.isSavingSellerDeal,
                             isRunningSellerAiRadar = uiState.isRunningSellerAiRadar,
+                            isMockLocationDetected = uiState.isMockLocationDetected,
                             sellerAiRadarReport = uiState.sellerAiRadarReport,
                             nowEpochSec = uiState.nowEpochSec,
                             onSearchApprovedStores = { query, onResult ->
                                 viewModel.searchApprovedStoresForLinking(query, onResult)
                             },
-                            onLinkStore = { store, ownerPhone, ownerTgChatId, onResult ->
-                                viewModel.linkManagedStore(store, ownerPhone, ownerTgChatId, onResult)
+                            onSubmitStoreClaim = { store, ownerPhone, ownerTgChatId, proofPhotoBytes, proofNote, onResult ->
+                                viewModel.submitStoreClaimRequest(
+                                    store = store,
+                                    ownerPhone = ownerPhone,
+                                    ownerTelegramChatId = ownerTgChatId,
+                                    proofPhotoBytes = proofPhotoBytes,
+                                    proofNote = proofNote,
+                                    onResult = onResult
+                                )
                             },
+                            onRefreshOwnershipStatus = { viewModel.refreshSellerOwnershipStatus(silent = false) },
                             onRefreshBusinessData = { viewModel.refreshSellerBusinessData(silent = false) },
+                            onRefreshTeamAndAudit = { viewModel.refreshStoreTeamAndAudit(silent = false) },
                             onCreateDeal = { title, oldPrice, dealPrice, qty, unit, durationHours, onResult ->
                                 viewModel.createSellerRealDeal(
                                     title = title,
@@ -401,13 +426,36 @@ fun DokonTopApp(
                                 )
                             },
                             onDeactivateDeal = { dealId -> viewModel.deactivateSellerRealDeal(dealId) },
+                            onReviewPendingDeal = { dealId, approve -> viewModel.reviewPendingDeal(dealId, approve) },
                             onUpdateReservationStatus = { reservationId, status ->
                                 viewModel.updateSellerReservationStatus(reservationId, status)
                             },
                             onBulkUpdateReservationStatus = { reservationIds, status ->
                                 viewModel.bulkUpdateSellerReservationsStatus(reservationIds, status)
                             },
-                            onRunAiRadar = { viewModel.runSellerAiDemandRadar() }
+                            onRunAiRadar = { viewModel.runSellerAiDemandRadar() },
+                            onUpsertAdmin = { targetId, title, canPost, canRes, canComp, canAnalytics, maxDisc, dailyLim, onResult ->
+                                viewModel.upsertStoreAdmin(
+                                    targetIdentifier = targetId,
+                                    memberTitle = title,
+                                    canPostDeals = canPost,
+                                    canManageReservations = canRes,
+                                    canReplyComplaints = canComp,
+                                    canViewAnalytics = canAnalytics,
+                                    maxDiscountPercent = maxDisc,
+                                    dailyDealLimit = dailyLim,
+                                    onResult = onResult
+                                )
+                            },
+                            onRevokeAdmin = { targetUserId, deactivateRecent24h ->
+                                viewModel.revokeStoreAdmin(targetUserId, deactivateRecent24h)
+                            },
+                            onUpdateStoreContacts = { phone, tgChatId, onResult ->
+                                viewModel.updateStoreContacts(phone, tgChatId, onResult)
+                            },
+                            onTransferOwnership = { newOwnerId, keepAsAdmin, onResult ->
+                                viewModel.transferStoreOwnership(newOwnerId, keepAsAdmin, onResult)
+                            }
                         )
                     }
                 }
@@ -445,6 +493,8 @@ fun DokonTopApp(
                             authProfile = uiState.authProfile,
                             isAuthLoading = uiState.isAuthLoading,
                             isUpdatingRole = uiState.isUpdatingRole,
+                            isUpdatingPhone = uiState.isUpdatingProfilePhone,
+                            hasActiveBusinessAccess = hasActiveBusinessAccess,
                             buyerReservations = uiState.buyerReservations,
                             isFetchingBuyerReservations = uiState.isFetchingBuyerReservations,
                             nowEpochSec = uiState.nowEpochSec,
@@ -455,6 +505,7 @@ fun DokonTopApp(
                                 viewModel.signUp(fullName, phone, email, password, role, onResult)
                             },
                             onSwitchRole = { role -> viewModel.switchUserRole(role) },
+                            onUpdatePhone = { phone, onResult -> viewModel.updateProfilePhone(phone, onResult) },
                             onRefreshReservations = { viewModel.refreshBuyerReservations(silent = false) },
                             onCompleteBuyerReservation = { res -> viewModel.completeBuyerReservation(res) },
                             onOpenBusinessTab = {
@@ -487,8 +538,16 @@ fun DokonTopApp(
                 val activeRealDealsCount = remember(uiState.realDeals) {
                     uiState.realDeals.count { it.isActive && it.quantityLeft > 0 }
                 }
-                val pendingBusinessResCount = remember(uiState.sellerStoreReservations, uiState.nowEpochSec) {
-                    uiState.sellerStoreReservations.count { it.isActivePending(uiState.nowEpochSec) }
+                val hasVerifiedStoreForBadge = uiState.activeStoreMembership?.isActive == true &&
+                    uiState.activeStoreMembership?.canManageReservations == true
+                val pendingBusinessResCount = remember(
+                    hasVerifiedStoreForBadge,
+                    uiState.sellerStoreReservations,
+                    uiState.nowEpochSec
+                ) {
+                    if (hasVerifiedStoreForBadge) {
+                        uiState.sellerStoreReservations.count { it.isActivePending(uiState.nowEpochSec) }
+                    } else 0
                 }
                 ShopperFloatingBottomDock(
                     visibleTabs = visibleTabs,
@@ -589,7 +648,12 @@ fun DokonTopApp(
                             realDeals = uiState.realDeals.filter {
                                 it.storeId == metric.store.id && it.isActive && it.quantityLeft > 0
                             },
-                            managedStoreId = uiState.authProfile?.managedStoreId,
+                            managedStoreId = uiState.activeStoreMembership
+                                ?.takeIf { it.isActive }
+                                ?.storeId
+                                ?: uiState.managedStore
+                                    ?.takeIf { it.ownerUserId == uiState.authProfile?.userId && it.isOwnerVerified }
+                                    ?.id,
                             defaultBuyerPhone = viewModel.getDefaultBuyerPhone(),
                             onManageOwnStore = if (ShopperTab.BUSINESS in visibleTabs) {
                                 {

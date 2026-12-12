@@ -27,6 +27,7 @@ import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ConfirmationNumber
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Person
@@ -37,6 +38,7 @@ import androidx.compose.material.icons.rounded.ShoppingBag
 import androidx.compose.material.icons.rounded.Storefront
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -47,6 +49,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -79,6 +82,8 @@ fun RealProfileScreen(
     authProfile: UserProfile?,
     isAuthLoading: Boolean,
     isUpdatingRole: Boolean,
+    isUpdatingPhone: Boolean,
+    hasActiveBusinessAccess: Boolean,
     buyerReservations: List<RealDealReservation>,
     isFetchingBuyerReservations: Boolean,
     nowEpochSec: Long,
@@ -92,6 +97,7 @@ fun RealProfileScreen(
         onResult: (Boolean, Boolean, String?) -> Unit
     ) -> Unit,
     onSwitchRole: (String) -> Unit,
+    onUpdatePhone: (phone: String, onResult: (Boolean, String?) -> Unit) -> Unit,
     onRefreshReservations: () -> Unit,
     onCompleteBuyerReservation: (RealDealReservation) -> Unit,
     onOpenBusinessTab: () -> Unit,
@@ -119,10 +125,13 @@ fun RealProfileScreen(
             AuthenticatedProfileView(
                 profile = authProfile,
                 isUpdatingRole = isUpdatingRole,
+                isUpdatingPhone = isUpdatingPhone,
+                hasActiveBusinessAccess = hasActiveBusinessAccess,
                 buyerReservations = buyerReservations,
                 isFetchingReservations = isFetchingBuyerReservations,
                 nowEpochSec = nowEpochSec,
                 onSwitchRole = onSwitchRole,
+                onUpdatePhone = onUpdatePhone,
                 onRefreshReservations = onRefreshReservations,
                 onCompleteBuyerReservation = onCompleteBuyerReservation,
                 onOpenBusinessTab = onOpenBusinessTab,
@@ -427,15 +436,20 @@ private fun AuthEntryView(
 private fun AuthenticatedProfileView(
     profile: UserProfile,
     isUpdatingRole: Boolean,
+    isUpdatingPhone: Boolean,
+    hasActiveBusinessAccess: Boolean,
     buyerReservations: List<RealDealReservation>,
     isFetchingReservations: Boolean,
     nowEpochSec: Long,
     onSwitchRole: (String) -> Unit,
+    onUpdatePhone: (phone: String, onResult: (Boolean, String?) -> Unit) -> Unit,
     onRefreshReservations: () -> Unit,
     onCompleteBuyerReservation: (RealDealReservation) -> Unit,
     onOpenBusinessTab: () -> Unit,
     onSignOut: () -> Unit
 ) {
+    var showEditPhoneDialog by remember { mutableStateOf(false) }
+
     val activeReservations = remember(buyerReservations, nowEpochSec) {
         buyerReservations.filter { it.isActivePending(nowEpochSec) }
     }
@@ -528,13 +542,6 @@ private fun AuthenticatedProfileView(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
-                            if (profile.phone.isNotBlank()) {
-                                Text(
-                                    text = profile.phone,
-                                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-                                    color = DokonColors.TextSecondary
-                                )
-                            }
                             if (profile.email.isNotBlank()) {
                                 Text(
                                     text = profile.email,
@@ -543,6 +550,73 @@ private fun AuthenticatedProfileView(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
+                            }
+                        }
+                    }
+
+                    // Editable Phone Row (saved to user_profiles.phone)
+                    Surface(
+                        onClick = { showEditPhoneDialog = true },
+                        shape = RoundedCornerShape(14.dp),
+                        color = DokonColors.SubtleSurface,
+                        border = BorderStroke(1.dp, DokonColors.CardBorder),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("profile_edit_phone_button")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Phone,
+                                    contentDescription = null,
+                                    tint = DokonColors.BrandRose,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Column {
+                                    Text(
+                                        text = "Telefon raqami",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = DokonColors.TextSecondary
+                                    )
+                                    Text(
+                                        text = profile.phone.ifBlank { "Raqam qo'shilmagan" },
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                        color = if (profile.phone.isNotBlank()) DokonColors.TextPrimary else DokonColors.TextTertiary
+                                    )
+                                }
+                            }
+                            Surface(
+                                shape = CircleShape,
+                                color = DokonColors.CardSurface,
+                                border = BorderStroke(1.dp, DokonColors.CardBorder)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Edit,
+                                        contentDescription = "Telefonni tahrirlash",
+                                        tint = DokonColors.JetBlack,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text(
+                                        text = if (profile.phone.isNotBlank()) "Tahrirlash" else "Qo'shish",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = DokonColors.JetBlack
+                                    )
+                                }
                             }
                         }
                     }
@@ -596,7 +670,7 @@ private fun AuthenticatedProfileView(
                         }
                     }
 
-                    if (profile.isSeller) {
+                    if (profile.isSeller || hasActiveBusinessAccess) {
                         Button(
                             onClick = onOpenBusinessTab,
                             shape = RoundedCornerShape(14.dp),
@@ -747,6 +821,127 @@ private fun AuthenticatedProfileView(
             }
         }
     }
+
+    if (showEditPhoneDialog) {
+        EditProfilePhoneDialog(
+            initialPhone = profile.phone,
+            isSaving = isUpdatingPhone,
+            onDismiss = { if (!isUpdatingPhone) showEditPhoneDialog = false },
+            onSave = { newPhone, onResult ->
+                onUpdatePhone(newPhone) { ok, err ->
+                    onResult(ok, err)
+                    if (ok) {
+                        showEditPhoneDialog = false
+                    }
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun EditProfilePhoneDialog(
+    initialPhone: String,
+    isSaving: Boolean,
+    onDismiss: () -> Unit,
+    onSave: (String, (Boolean, String?) -> Unit) -> Unit
+) {
+    var phoneInput by remember(initialPhone) { mutableStateOf(initialPhone.ifBlank { "+998 " }) }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = DokonColors.CardSurface,
+        title = {
+            Text(
+                text = "Telefon raqamini saqlash",
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                color = DokonColors.TextPrimary
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Bu raqam bandlovlaringizni bog'lash va do'kon jamoasiga admin sifatida qo'shilish uchun ishlatiladi.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = DokonColors.TextSecondary
+                )
+                OutlinedTextField(
+                    value = phoneInput,
+                    onValueChange = {
+                        phoneInput = it
+                        errorMsg = null
+                    },
+                    label = { Text("Telefon raqami") },
+                    placeholder = { Text("+998 90 123 45 67") },
+                    leadingIcon = {
+                        Icon(Icons.Rounded.Phone, contentDescription = null, tint = DokonColors.TextSecondary)
+                    },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("profile_phone_dialog_input")
+                )
+                errorMsg?.let { err ->
+                    Text(
+                        text = err,
+                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                        color = DokonColors.DangerRed
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    if (phoneInput.filter { it.isDigit() }.length < 9) {
+                        errorMsg = "To'g'ri telefon raqamini kiriting (masalan: +998901234567)."
+                        return@Button
+                    }
+                    errorMsg = null
+                    onSave(phoneInput) { ok, err ->
+                        if (!ok) errorMsg = err ?: "Raqamni saqlab bo'lmadi."
+                    }
+                },
+                enabled = !isSaving,
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = DokonColors.JetBlack,
+                    contentColor = Color.White
+                ),
+                modifier = Modifier.testTag("profile_phone_dialog_save_button")
+            ) {
+                if (isSaving) {
+                    CircularProgressIndicator(
+                        strokeWidth = 2.dp,
+                        color = Color.White,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Saqlanmoqda...")
+                } else {
+                    Text(
+                        text = "Saqlash",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                    )
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                enabled = !isSaving
+            ) {
+                Text(
+                    text = "Bekor qilish",
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                    color = DokonColors.TextSecondary
+                )
+            }
+        }
+    )
 }
 
 @Composable

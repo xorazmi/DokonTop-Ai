@@ -399,6 +399,47 @@ object SupabaseAuthService {
         ok
     }
 
+    suspend fun updateUserPhone(rawPhone: String): SupabaseAuthResult = withContext(Dispatchers.IO) {
+        val current = getCachedProfile()
+            ?: return@withContext SupabaseAuthResult(isSuccess = false, message = "Avval tizimga kiring.")
+        val (baseUrl, apiKey) = configuredCredentials()
+            ?: return@withContext SupabaseAuthResult(isSuccess = false, message = "Server sozlamalari topilmadi.")
+        val token = currentAccessToken ?: apiKey
+
+        val normalized = normalizeUzPhoneNumber(rawPhone)
+        if (normalized.filter { it.isDigit() }.length < 7) {
+            return@withContext SupabaseAuthResult(
+                profile = current,
+                isSuccess = false,
+                message = "To'g'ri telefon raqamini kiriting (+998...)."
+            )
+        }
+
+        val updatedProfile = current.copy(phone = normalized)
+        val ok = patchUserProfileFields(
+            baseUrl = baseUrl,
+            apiKey = apiKey,
+            accessToken = token,
+            userId = current.userId,
+            fields = JSONObject().put("phone", normalized)
+        ) || (upsertUserProfile(baseUrl, apiKey, token, updatedProfile) != null)
+
+        if (!ok) {
+            return@withContext SupabaseAuthResult(
+                profile = current,
+                isSuccess = false,
+                message = "Telefon raqamini saqlab bo'lmadi. Qayta urinib ko'ring."
+            )
+        }
+
+        saveSession(token, prefs?.getString(KEY_REFRESH_TOKEN, null), updatedProfile)
+        SupabaseAuthResult(
+            profile = updatedProfile,
+            isSuccess = true,
+            message = "Telefon raqamingiz yangilandi ✓"
+        )
+    }
+
     suspend fun signOut() = withContext(Dispatchers.IO) {
         val token = currentAccessToken
         val creds = configuredCredentials()

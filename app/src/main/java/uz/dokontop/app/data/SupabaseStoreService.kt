@@ -51,6 +51,18 @@ data class SupabaseReservationsFetchResult(
     val errorMessage: String? = null
 )
 
+data class SupabaseStoreClaimSubmitResult(
+    val claim: StoreClaimRequest? = null,
+    val isSuccess: Boolean,
+    val errorMessage: String? = null
+)
+
+data class SupabaseStoreClaimListResult(
+    val claims: List<StoreClaimRequest>,
+    val isSuccess: Boolean,
+    val errorMessage: String? = null
+)
+
 data class StoreOwnerContact(
     val storeId: String,
     val storeName: String,
@@ -74,6 +86,7 @@ data class SupabaseStoreDto(
     val storefrontPhotoUrl: String? = null,
     val locationVerified: Boolean = false,
     val isDoorPinVerified: Boolean = false,
+    val ownerUserId: String? = null,
     val isOwnerVerified: Boolean = false,
     val hasVerifiedReceiptBadge: Boolean = false,
     val qualityRating: Double = 0.0,
@@ -307,7 +320,7 @@ object SupabaseStoreService {
 
                     if (code in 200..299) {
                         val deals = parseRealDeals(body)
-                            .filter { it.isActive && it.quantityLeft > 0 }
+                            .filter { it.isActive && it.quantityLeft > 0 && it.isPublished }
                         return@withContext SupabaseDealsFetchResult(deals = deals, isSuccess = true)
                     } else {
                         lastError = "HTTP $code: $body"
@@ -388,52 +401,109 @@ object SupabaseStoreService {
         }
 
         val safeQty = quantity.coerceIn(1, deal.quantityLeft.coerceAtLeast(1))
-        val reservationCode = generateReservationCode()
-        val totalPrice = (deal.dealPriceUzs * safeQty).coerceAtLeast(0)
+        var reservationCode = generateReservationCode()
+        var totalPrice = (deal.dealPriceUzs * safeQty).coerceAtLeast(0)
         val savedAmount = (((deal.originalPriceUzs - deal.dealPriceUzs).coerceAtLeast(0)) * safeQty)
+        var insertedId = ""
+        var insertedCreatedAtEpochSec = System.currentTimeMillis() / 1000L
 
-        // 1. Insert into `deal_reservations`
-        val primaryReservationPayload = JSONObject().apply {
-            put("deal_id", deal.id)
-            put("store_id", deal.storeId)
-            put("reservation_code", reservationCode)
-            put("buyer_phone", cleanPhone)
-            put("quantity", safeQty)
-            put("total_price", totalPrice)
-            put("status", "pending")
-        }
-        val minimalReservationPayload = JSONObject().apply {
-            put("deal_id", deal.id)
-            put("store_id", deal.storeId)
-            put("reservation_code", reservationCode)
-            put("buyer_phone", cleanPhone)
-            put("quantity", safeQty)
-        }
-
-        val insertResponse = postJsonWithFallback(
-            url = "$baseUrl/rest/v1/deal_reservations",
+        // 1. Primary path: atomic RPC `reserve_deal_atomic` (stock safety + anti-spam guard)
+        val atomicPayloads = listOf(
+            JSONObject().apply {
+                put("p_deal_id", deal.id)
+                put("p_buyer_phone", cleanPhone)
+                put("p_quantity", safeQty)
+                put("p_reservation_code", reservationCode)
+            },
+            JSONObject().apply {
+                put("p_deal_id", deal.id)
+                put("p_buyer_phone", cleanPhone)
+                put("p_quantity", safeQty)
+            }
+        )
+        val atomicRes = callRpcWithSignatureFallback(
+            baseUrl = baseUrl,
             apiKey = apiKey,
-            payloads = listOf(primaryReservationPayload, minimalReservationPayload),
-            preferRepresentation = true
+            rpcName = "reserve_deal_atomic",
+            payloads = atomicPayloads
         )
 
-        if (!insertResponse.first) {
+        if (atomicRes.isSuccess) {
+            val parsedObj = extractRpcResultObject(atomicRes.body)
+            if (parsedObj != null) {
+                if (parsedObj.has("success") && !parsedObj.optBoolean("success", true)) {
+                    val rawErr = parsedObj.optCleanString("error") ?: parsedObj.optCleanString("message").orEmpty()
+                    Log.w(TAG, "reserve_deal_atomic rejected: $rawErr")
+                    return@withContext SupabaseReservationResult(
+                        isSuccess = false,
+                        errorMessage = mapRpcErrorToUzbek(rawErr, defaultMsg = "Bandlovni rasmiylashtirib bo'lmadi.")
+                    )
+                }
+                insertedId = parsedObj.optCleanString("reservation_id")
+                    ?: parsedObj.optCleanString("id")
+                    ?: insertedId
+                reservationCode = parsedObj.optCleanString("reservation_code")
+                    ?: parsedObj.optCleanString("code")
+                    ?: reservationCode
+                val rpcTotal = parsedObj.optFlexibleInt("total_price", "total_price_uzs")
+                if (rpcTotal > 0) totalPrice = rpcTotal
+                insertedCreatedAtEpochSec = parseIsoTimestampToEpochSec(parsedObj.optCleanString("created_at"))
+                    ?: insertedCreatedAtEpochSec
+            }
+        } else if (!atomicRes.isFunctionNotFound) {
+            Log.w(TAG, "reserve_deal_atomic failed (HTTP ${atomicRes.httpCode}): ${atomicRes.body.take(300)}")
             return@withContext SupabaseReservationResult(
                 isSuccess = false,
-                errorMessage = insertResponse.second ?: "Bandlovni saqlab bo'lmadi"
+                errorMessage = mapRpcErrorToUzbek(
+                    atomicRes.body,
+                    defaultMsg = "Bandlovni rasmiylashtirib bo'lmadi. Birozdan so'ng qayta urinib ko'ring."
+                )
             )
+        } else {
+            // Fallback ONLY if `reserve_deal_atomic` RPC is not deployed on the server
+            val primaryReservationPayload = JSONObject().apply {
+                put("deal_id", deal.id)
+                put("store_id", deal.storeId)
+                put("reservation_code", reservationCode)
+                put("buyer_phone", cleanPhone)
+                put("quantity", safeQty)
+                put("total_price", totalPrice)
+                put("status", "pending")
+            }
+            val minimalReservationPayload = JSONObject().apply {
+                put("deal_id", deal.id)
+                put("store_id", deal.storeId)
+                put("reservation_code", reservationCode)
+                put("buyer_phone", cleanPhone)
+                put("quantity", safeQty)
+            }
+
+            val insertResponse = postJsonWithFallback(
+                url = "$baseUrl/rest/v1/deal_reservations",
+                apiKey = apiKey,
+                payloads = listOf(primaryReservationPayload, minimalReservationPayload),
+                preferRepresentation = true
+            )
+
+            if (!insertResponse.first) {
+                Log.w(TAG, "reserveRealDeal fallback insert failed: ${insertResponse.second}")
+                return@withContext SupabaseReservationResult(
+                    isSuccess = false,
+                    errorMessage = "Bandlovni saqlab bo'lmadi. Qayta urinib ko'ring."
+                )
+            }
+
+            val insertedObj = runCatching {
+                JSONArray(insertResponse.second.orEmpty()).optJSONObject(0)
+            }.getOrNull()
+            insertedId = insertedObj?.optCleanString("id").orEmpty()
+            insertedCreatedAtEpochSec = parseIsoTimestampToEpochSec(insertedObj?.optCleanString("created_at"))
+                ?: insertedCreatedAtEpochSec
+
+            // Best-effort decrement `quantity_left` on `real_deals`
+            val nextQtyLeft = (deal.quantityLeft - safeQty).coerceAtLeast(0)
+            patchRealDealQuantity(baseUrl, apiKey, deal.id, nextQtyLeft)
         }
-
-        val insertedObj = runCatching {
-            JSONArray(insertResponse.second.orEmpty()).optJSONObject(0)
-        }.getOrNull()
-        val insertedId = insertedObj?.optCleanString("id").orEmpty()
-        val insertedCreatedAtEpochSec = parseIsoTimestampToEpochSec(insertedObj?.optCleanString("created_at"))
-            ?: (System.currentTimeMillis() / 1000L)
-
-        // 2. Best-effort decrement `quantity_left` on `real_deals`
-        val nextQtyLeft = (deal.quantityLeft - safeQty).coerceAtLeast(0)
-        patchRealDealQuantity(baseUrl, apiKey, deal.id, nextQtyLeft)
 
         // 3. Resolve owner contact and write to `store_notifications` if owner_telegram_chat_id or owner_phone exists
         val ownerTelegramChatId = store?.ownerTelegramChatId?.takeIf { it.isNotBlank() }
@@ -659,7 +729,10 @@ object SupabaseStoreService {
         }
     }
 
-    suspend fun uploadStorePhoto(jpegBytes: ByteArray): Result<String> = withContext(Dispatchers.IO) {
+    suspend fun uploadStorePhoto(
+        jpegBytes: ByteArray,
+        filePrefix: String = "store"
+    ): Result<String> = withContext(Dispatchers.IO) {
         val (baseUrl, apiKey) = configuredCredentials()
             ?: return@withContext Result.failure(IllegalStateException("Supabase kalitlari sozlanmagan"))
 
@@ -667,7 +740,8 @@ object SupabaseStoreService {
             return@withContext Result.failure(IllegalArgumentException("Rasm ma'lumoti bo'sh"))
         }
 
-        val fileName = "store_${UUID.randomUUID()}.jpg"
+        val safePrefix = filePrefix.filter { it.isLetterOrDigit() || it == '_' }.ifBlank { "store" }
+        val fileName = "${safePrefix}_${UUID.randomUUID()}.jpg"
         var conn: HttpURLConnection? = null
         try {
             val url = URL("$baseUrl/storage/v1/object/store-photos/$fileName")
@@ -892,6 +966,782 @@ object SupabaseStoreService {
         true to null
     }
 
+    // ---------- STORE OWNERSHIP VERIFICATION (`store_claim_requests` + verified `stores`) ----------
+
+    suspend fun fetchMyVerifiedStore(userId: String): Store? = withContext(Dispatchers.IO) {
+        val cleanUserId = userId.trim()
+        if (cleanUserId.isBlank()) return@withContext null
+        val (baseUrl, apiKey) = configuredCredentials() ?: return@withContext null
+        val encodedUserId = URLEncoder.encode(cleanUserId, "UTF-8")
+        var conn: HttpURLConnection? = null
+        try {
+            val endpoint = "$baseUrl/rest/v1/stores?owner_user_id=eq.$encodedUserId&is_owner_verified=eq.true&limit=1"
+            conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 8000
+                readTimeout = 10000
+                setRequestProperty("apikey", apiKey)
+                setRequestProperty("Authorization", "Bearer ${authBearer(apiKey)}")
+                setRequestProperty("Accept", "application/json")
+            }
+            if (conn.responseCode !in 200..299) {
+                Log.w(TAG, "fetchMyVerifiedStore HTTP ${conn.responseCode}")
+                return@withContext null
+            }
+            val body = BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8)).use { it.readText() }
+            parseStores(body, "").firstOrNull()
+        } catch (e: Exception) {
+            Log.e(TAG, "fetchMyVerifiedStore failed", e)
+            null
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
+    suspend fun fetchMyStoreClaimRequests(userId: String): SupabaseStoreClaimListResult =
+        withContext(Dispatchers.IO) {
+            val cleanUserId = userId.trim()
+            if (cleanUserId.isBlank()) {
+                return@withContext SupabaseStoreClaimListResult(emptyList(), isSuccess = true)
+            }
+            val (baseUrl, apiKey) = configuredCredentials()
+                ?: return@withContext SupabaseStoreClaimListResult(
+                    claims = emptyList(),
+                    isSuccess = false,
+                    errorMessage = "Server sozlamalari topilmadi."
+                )
+
+            val encodedUserId = URLEncoder.encode(cleanUserId, "UTF-8")
+            val endpoints = listOf(
+                "$baseUrl/rest/v1/store_claim_requests?user_id=eq.$encodedUserId&status=in.(pending,rejected)&select=*,stores(name)&order=created_at.desc&limit=20",
+                "$baseUrl/rest/v1/store_claim_requests?user_id=eq.$encodedUserId&status=in.(pending,rejected)&select=*&order=created_at.desc&limit=20",
+                "$baseUrl/rest/v1/store_claim_requests?user_id=eq.$encodedUserId&select=*,stores(name)&order=created_at.desc&limit=20",
+                "$baseUrl/rest/v1/store_claim_requests?user_id=eq.$encodedUserId&select=*&order=created_at.desc&limit=20"
+            )
+
+            for (endpoint in endpoints) {
+                var conn: HttpURLConnection? = null
+                try {
+                    conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                        requestMethod = "GET"
+                        connectTimeout = 8000
+                        readTimeout = 10000
+                        setRequestProperty("apikey", apiKey)
+                        setRequestProperty("Authorization", "Bearer ${authBearer(apiKey)}")
+                        setRequestProperty("Accept", "application/json")
+                    }
+                    val code = conn.responseCode
+                    if (code !in 200..299) {
+                        Log.w(TAG, "fetchMyStoreClaimRequests HTTP $code")
+                        continue
+                    }
+                    val body = BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8)).use { it.readText() }
+                    val parsed = parseStoreClaimRequests(body)
+                        .filter { it.isPending || it.isRejected }
+                    return@withContext SupabaseStoreClaimListResult(claims = parsed, isSuccess = true)
+                } catch (e: Exception) {
+                    Log.w(TAG, "fetchMyStoreClaimRequests attempt failed: ${e.message}")
+                } finally {
+                    conn?.disconnect()
+                }
+            }
+
+            SupabaseStoreClaimListResult(
+                claims = emptyList(),
+                isSuccess = false,
+                errorMessage = "Ariza holatini yuklab bo'lmadi. Internet aloqasini tekshiring."
+            )
+        }
+
+    suspend fun submitStoreClaimRequest(
+        storeId: String,
+        storeName: String,
+        userId: String,
+        ownerPhone: String,
+        ownerTelegramChatId: String?,
+        proofPhotoBytes: ByteArray?,
+        proofNote: String = ""
+    ): SupabaseStoreClaimSubmitResult = withContext(Dispatchers.IO) {
+        val (baseUrl, apiKey) = configuredCredentials()
+            ?: return@withContext SupabaseStoreClaimSubmitResult(
+                isSuccess = false,
+                errorMessage = "Server sozlamalari topilmadi."
+            )
+
+        val cleanUserId = userId.trim()
+        val cleanStoreId = storeId.trim()
+        val cleanStoreName = storeName.trim()
+        if (cleanUserId.isBlank() || cleanStoreId.isBlank()) {
+            return@withContext SupabaseStoreClaimSubmitResult(
+                isSuccess = false,
+                errorMessage = "Do'kon yoki foydalanuvchi ma'lumoti topilmadi."
+            )
+        }
+
+        val cleanPhone = normalizeUzPhoneNumber(ownerPhone)
+        if (cleanPhone.filter { it.isDigit() }.length < 7) {
+            return@withContext SupabaseStoreClaimSubmitResult(
+                isSuccess = false,
+                errorMessage = "To'g'ri telefon raqamini kiriting."
+            )
+        }
+
+        var uploadedProofUrl: String? = null
+        if (proofPhotoBytes != null && proofPhotoBytes.isNotEmpty()) {
+            val uploadResult = uploadStorePhoto(proofPhotoBytes, filePrefix = "claim")
+            uploadedProofUrl = uploadResult.getOrElse { err ->
+                Log.w(TAG, "submitStoreClaimRequest photo upload failed: ${err.message}")
+                return@withContext SupabaseStoreClaimSubmitResult(
+                    isSuccess = false,
+                    errorMessage = "Isbot rasmini yuklab bo'lmadi. Internet aloqasini tekshiring."
+                )
+            }
+        }
+
+        val cleanTg = ownerTelegramChatId?.trim()?.takeIf { it.isNotBlank() }
+        val cleanNote = proofNote.trim()
+
+        val fullPayload = JSONObject().apply {
+            put("store_id", cleanStoreId)
+            if (cleanStoreName.isNotBlank()) put("store_name", cleanStoreName)
+            put("user_id", cleanUserId)
+            put("owner_phone", cleanPhone)
+            if (cleanTg != null) put("owner_telegram_chat_id", cleanTg)
+            if (uploadedProofUrl != null) put("proof_photo_url", uploadedProofUrl)
+            if (cleanNote.isNotBlank()) put("proof_note", cleanNote)
+            put("status", "pending")
+        }
+        val withoutStoreNamePayload = JSONObject().apply {
+            put("store_id", cleanStoreId)
+            put("user_id", cleanUserId)
+            put("owner_phone", cleanPhone)
+            if (cleanTg != null) put("owner_telegram_chat_id", cleanTg)
+            if (uploadedProofUrl != null) put("proof_photo_url", uploadedProofUrl)
+            if (cleanNote.isNotBlank()) put("proof_note", cleanNote)
+            put("status", "pending")
+        }
+        val minimalPayload = JSONObject().apply {
+            put("store_id", cleanStoreId)
+            put("user_id", cleanUserId)
+            put("owner_phone", cleanPhone)
+            if (uploadedProofUrl != null) put("proof_photo_url", uploadedProofUrl)
+            put("status", "pending")
+        }
+
+        val response = postJsonWithFallback(
+            url = "$baseUrl/rest/v1/store_claim_requests",
+            apiKey = apiKey,
+            payloads = listOf(fullPayload, withoutStoreNamePayload, minimalPayload),
+            preferRepresentation = true
+        )
+
+        if (!response.first) {
+            val rawErr = response.second.orEmpty()
+            Log.w(TAG, "submitStoreClaimRequest failed: ${rawErr.take(350)}")
+            val userMsg = when {
+                rawErr.contains("23505") || rawErr.contains("409") || rawErr.contains("duplicate", ignoreCase = true) ->
+                    "Ushbu do'kon uchun arizangiz allaqachon yuborilgan."
+                else -> "Arizani yuborishda xatolik yuz berdi. Qayta urinib ko'ring."
+            }
+            return@withContext SupabaseStoreClaimSubmitResult(
+                isSuccess = false,
+                errorMessage = userMsg
+            )
+        }
+
+        val created = runCatching {
+            parseStoreClaimRequests(response.second.orEmpty()).firstOrNull()
+        }.getOrNull()
+
+        val nowSec = System.currentTimeMillis() / 1000L
+        val resolvedClaim = (created ?: StoreClaimRequest(
+            id = "claim_$nowSec",
+            storeId = cleanStoreId,
+            storeName = cleanStoreName,
+            ownerPhone = cleanPhone,
+            ownerTelegramChatId = cleanTg,
+            proofPhotoUrl = uploadedProofUrl,
+            proofNote = cleanNote,
+            status = "pending",
+            userId = cleanUserId,
+            createdAtEpochSec = nowSec
+        )).let { item ->
+            item.copy(
+                storeName = item.storeName.ifBlank { cleanStoreName },
+                proofPhotoUrl = item.proofPhotoUrl ?: uploadedProofUrl,
+                createdAtEpochSec = item.createdAtEpochSec ?: nowSec
+            )
+        }
+
+        SupabaseStoreClaimSubmitResult(
+            claim = resolvedClaim,
+            isSuccess = true
+        )
+    }
+
+    private fun parseStoreClaimRequests(jsonBody: String): List<StoreClaimRequest> {
+        val arr = runCatching { JSONArray(jsonBody) }.getOrNull() ?: return emptyList()
+        val result = mutableListOf<StoreClaimRequest>()
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            val storeId = obj.optCleanString("store_id") ?: continue
+            val joinedStore = obj.optJSONObject("stores")
+            val storeName = obj.optCleanString("store_name")
+                ?: joinedStore?.optCleanString("name")
+                ?: ""
+            val createdAtRaw = obj.optCleanString("created_at")
+            val createdAtEpoch = parseIsoTimestampToEpochSec(createdAtRaw)
+            val rawPhone = obj.optCleanString("owner_phone").orEmpty()
+            result.add(
+                StoreClaimRequest(
+                    id = obj.optCleanString("id") ?: "claim_$i",
+                    storeId = storeId,
+                    storeName = storeName,
+                    ownerPhone = normalizeUzPhoneNumber(rawPhone).ifBlank { rawPhone },
+                    ownerTelegramChatId = obj.optCleanString("owner_telegram_chat_id"),
+                    proofPhotoUrl = obj.optCleanString("proof_photo_url"),
+                    proofNote = obj.optCleanString("proof_note").orEmpty(),
+                    status = obj.optCleanString("status")?.lowercase() ?: "pending",
+                    userId = obj.optCleanString("user_id").orEmpty(),
+                    createdAt = createdAtRaw,
+                    createdAtEpochSec = createdAtEpoch
+                )
+            )
+        }
+        return result
+    }
+
+    // ---------- TELEGRAM-STYLE OWNER / ADMIN RBAC, AUDIT LOGS & RPCS ----------
+
+    suspend fun fetchMyActiveStoreMembership(userId: String): Pair<StoreMember, Store?>? =
+        withContext(Dispatchers.IO) {
+            val cleanUserId = userId.trim()
+            if (cleanUserId.isBlank()) return@withContext null
+            val (baseUrl, apiKey) = configuredCredentials() ?: return@withContext null
+            val encodedUserId = URLEncoder.encode(cleanUserId, "UTF-8")
+
+            val endpoints = listOf(
+                "$baseUrl/rest/v1/store_members?user_id=eq.$encodedUserId&is_active=eq.true&select=*,stores(*)&order=role.desc&limit=1",
+                "$baseUrl/rest/v1/store_members?user_id=eq.$encodedUserId&is_active=eq.true&select=*&order=role.desc&limit=1"
+            )
+
+            for (endpoint in endpoints) {
+                var conn: HttpURLConnection? = null
+                try {
+                    conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                        requestMethod = "GET"
+                        connectTimeout = 8000
+                        readTimeout = 10000
+                        setRequestProperty("apikey", apiKey)
+                        setRequestProperty("Authorization", "Bearer ${authBearer(apiKey)}")
+                        setRequestProperty("Accept", "application/json")
+                    }
+                    if (conn.responseCode !in 200..299) {
+                        Log.w(TAG, "fetchMyActiveStoreMembership HTTP ${conn.responseCode}")
+                        continue
+                    }
+                    val body = BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8)).use { it.readText() }
+                    val arr = runCatching { JSONArray(body) }.getOrNull() ?: continue
+                    val obj = arr.optJSONObject(0) ?: break
+                    val member = parseStoreMemberObject(obj) ?: break
+                    val joinedStore = obj.optJSONObject("stores")?.let { parseStoreDto(it)?.toStore("") }
+                        ?: fetchStoreById(member.storeId)
+                    return@withContext member to joinedStore
+                } catch (e: Exception) {
+                    Log.w(TAG, "fetchMyActiveStoreMembership attempt failed: ${e.message}")
+                } finally {
+                    conn?.disconnect()
+                }
+            }
+
+            // Backward-compatible fallback for already verified owners in `stores`
+            val verifiedStore = fetchMyVerifiedStore(cleanUserId) ?: return@withContext null
+            val fallbackOwner = StoreMember(
+                id = "owner_${verifiedStore.id}",
+                storeId = verifiedStore.id,
+                userId = cleanUserId,
+                role = "owner",
+                memberTitle = "Do'kon egasi",
+                canPostDeals = true,
+                canManageReservations = true,
+                canReplyComplaints = true,
+                canViewAnalytics = true,
+                maxDiscountPercent = 95,
+                dailyDealLimit = 100,
+                isActive = true
+            )
+            fallbackOwner to verifiedStore
+        }
+
+    suspend fun fetchStoreMembers(storeId: String): List<StoreMember> = withContext(Dispatchers.IO) {
+        val cleanStoreId = storeId.trim()
+        if (cleanStoreId.isBlank()) return@withContext emptyList()
+        val (baseUrl, apiKey) = configuredCredentials() ?: return@withContext emptyList()
+        val encodedStoreId = URLEncoder.encode(cleanStoreId, "UTF-8")
+
+        val endpoints = listOf(
+            "$baseUrl/rest/v1/store_members?store_id=eq.$encodedStoreId&is_active=eq.true&select=*,user_profiles(full_name,phone,email)&order=role.desc,created_at.asc",
+            "$baseUrl/rest/v1/store_members?store_id=eq.$encodedStoreId&is_active=eq.true&select=*&order=role.desc,created_at.asc"
+        )
+
+        for (endpoint in endpoints) {
+            var conn: HttpURLConnection? = null
+            try {
+                conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 8000
+                    readTimeout = 10000
+                    setRequestProperty("apikey", apiKey)
+                    setRequestProperty("Authorization", "Bearer ${authBearer(apiKey)}")
+                    setRequestProperty("Accept", "application/json")
+                }
+                if (conn.responseCode !in 200..299) {
+                    Log.w(TAG, "fetchStoreMembers HTTP ${conn.responseCode}")
+                    continue
+                }
+                val body = BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8)).use { it.readText() }
+                val arr = runCatching { JSONArray(body) }.getOrNull() ?: return@withContext emptyList()
+                val members = mutableListOf<StoreMember>()
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    parseStoreMemberObject(obj)?.let { members.add(it) }
+                }
+                return@withContext members
+            } catch (e: Exception) {
+                Log.w(TAG, "fetchStoreMembers attempt failed: ${e.message}")
+            } finally {
+                conn?.disconnect()
+            }
+        }
+        emptyList()
+    }
+
+    suspend fun fetchStoreAuditLogs(storeId: String, limit: Int = 50): List<StoreAuditLog> =
+        withContext(Dispatchers.IO) {
+            val cleanStoreId = storeId.trim()
+            if (cleanStoreId.isBlank()) return@withContext emptyList()
+            val (baseUrl, apiKey) = configuredCredentials() ?: return@withContext emptyList()
+            val encodedStoreId = URLEncoder.encode(cleanStoreId, "UTF-8")
+
+            var conn: HttpURLConnection? = null
+            try {
+                val endpoint = "$baseUrl/rest/v1/store_audit_logs?store_id=eq.$encodedStoreId&order=created_at.desc&limit=$limit"
+                conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 8000
+                    readTimeout = 10000
+                    setRequestProperty("apikey", apiKey)
+                    setRequestProperty("Authorization", "Bearer ${authBearer(apiKey)}")
+                    setRequestProperty("Accept", "application/json")
+                }
+                if (conn.responseCode !in 200..299) {
+                    Log.w(TAG, "fetchStoreAuditLogs HTTP ${conn.responseCode}")
+                    return@withContext emptyList()
+                }
+                val body = BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8)).use { it.readText() }
+                val arr = runCatching { JSONArray(body) }.getOrNull() ?: return@withContext emptyList()
+                val logs = mutableListOf<StoreAuditLog>()
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val createdAtRaw = obj.optCleanString("created_at")
+                    val detailsText = formatAuditDetails(obj.opt("details"))
+                    logs.add(
+                        StoreAuditLog(
+                            id = obj.optCleanString("id") ?: "audit_$i",
+                            actorLabel = obj.optCleanString("actor_label")
+                                ?: obj.optCleanString("actor_name")
+                                ?: "Foydalanuvchi",
+                            actorRole = obj.optCleanString("actor_role")?.lowercase() ?: "admin",
+                            action = obj.optCleanString("action").orEmpty(),
+                            createdAt = createdAtRaw,
+                            details = detailsText,
+                            createdAtEpochSec = parseIsoTimestampToEpochSec(createdAtRaw)
+                        )
+                    )
+                }
+                logs
+            } catch (e: Exception) {
+                Log.w(TAG, "fetchStoreAuditLogs failed: ${e.message}")
+                emptyList()
+            } finally {
+                conn?.disconnect()
+            }
+        }
+
+    suspend fun upsertStoreAdmin(
+        storeId: String,
+        targetIdentifier: String,
+        memberTitle: String,
+        canPostDeals: Boolean,
+        canManageReservations: Boolean,
+        canReplyComplaints: Boolean,
+        canViewAnalytics: Boolean,
+        maxDiscountPercent: Int,
+        dailyDealLimit: Int
+    ): Pair<Boolean, String?> = withContext(Dispatchers.IO) {
+        val (baseUrl, apiKey) = configuredCredentials()
+            ?: return@withContext false to "Server sozlamalari topilmadi."
+        val rawId = targetIdentifier.trim()
+        if (rawId.length < 4) {
+            return@withContext false to "Email yoki telefon raqamini to'g'ri kiriting."
+        }
+        val cleanedIdentifier = if (rawId.contains("@")) {
+            rawId.lowercase()
+        } else {
+            normalizeUzPhoneNumber(rawId).ifBlank { rawId }
+        }
+        val cleanTitle = memberTitle.trim().ifBlank { "Admin" }
+        val safeMaxDiscount = maxDiscountPercent.coerceIn(5, 90)
+        val safeDailyLimit = dailyDealLimit.coerceIn(1, 100)
+
+        val primaryPayload = JSONObject().apply {
+            put("p_store_id", storeId)
+            put("p_identifier", cleanedIdentifier)
+            put("p_member_title", cleanTitle)
+            put("p_can_post_deals", canPostDeals)
+            put("p_can_manage_reservations", canManageReservations)
+            put("p_can_reply_complaints", canReplyComplaints)
+            put("p_can_view_analytics", canViewAnalytics)
+            put("p_max_discount_percent", safeMaxDiscount)
+            put("p_daily_deal_limit", safeDailyLimit)
+        }
+        val altPayload = JSONObject().apply {
+            put("p_store_id", storeId)
+            put("p_target_email_or_phone", cleanedIdentifier)
+            put("p_member_title", cleanTitle)
+            put("p_can_post_deals", canPostDeals)
+            put("p_can_manage_reservations", canManageReservations)
+            put("p_can_reply_complaints", canReplyComplaints)
+            put("p_can_view_analytics", canViewAnalytics)
+            put("p_max_discount_percent", safeMaxDiscount)
+            put("p_daily_deal_limit", safeDailyLimit)
+        }
+
+        val res = callRpcWithSignatureFallback(
+            baseUrl = baseUrl,
+            apiKey = apiKey,
+            rpcName = "upsert_store_admin",
+            payloads = listOf(primaryPayload, altPayload)
+        )
+        if (!res.isSuccess) {
+            Log.w(TAG, "upsert_store_admin HTTP ${res.httpCode}: ${res.body.take(300)}")
+            return@withContext false to mapRpcErrorToUzbek(
+                res.body,
+                defaultMsg = "Adminni saqlab bo'lmadi. Email yoki telefon raqamini tekshiring."
+            )
+        }
+        val obj = extractRpcResultObject(res.body)
+        if (obj != null && obj.has("success") && !obj.optBoolean("success", true)) {
+            val rawErr = obj.optCleanString("error") ?: obj.optCleanString("message").orEmpty()
+            return@withContext false to mapRpcErrorToUzbek(rawErr, "Adminni saqlab bo'lmadi.")
+        }
+        true to null
+    }
+
+    suspend fun revokeStoreAdmin(
+        storeId: String,
+        targetUserId: String,
+        deactivateRecentDeals24h: Boolean
+    ): Pair<Boolean, String?> = withContext(Dispatchers.IO) {
+        val (baseUrl, apiKey) = configuredCredentials()
+            ?: return@withContext false to "Server sozlamalari topilmadi."
+
+        val primaryPayload = JSONObject().apply {
+            put("p_store_id", storeId)
+            put("p_admin_user_id", targetUserId)
+            put("p_deactivate_recent_deals", deactivateRecentDeals24h)
+        }
+        val altPayload = JSONObject().apply {
+            put("p_store_id", storeId)
+            put("p_user_id", targetUserId)
+            put("p_deactivate_recent_deals", deactivateRecentDeals24h)
+        }
+        val altPayload2 = JSONObject().apply {
+            put("p_store_id", storeId)
+            put("p_target_user_id", targetUserId)
+            put("p_stop_recent_deals", deactivateRecentDeals24h)
+        }
+
+        val res = callRpcWithSignatureFallback(
+            baseUrl = baseUrl,
+            apiKey = apiKey,
+            rpcName = "revoke_store_admin",
+            payloads = listOf(primaryPayload, altPayload, altPayload2)
+        )
+        if (!res.isSuccess) {
+            Log.w(TAG, "revoke_store_admin HTTP ${res.httpCode}: ${res.body.take(300)}")
+            return@withContext false to mapRpcErrorToUzbek(
+                res.body,
+                defaultMsg = "Adminni chetlatib bo'lmadi. Qayta urinib ko'ring."
+            )
+        }
+        val obj = extractRpcResultObject(res.body)
+        if (obj != null && obj.has("success") && !obj.optBoolean("success", true)) {
+            val rawErr = obj.optCleanString("error") ?: obj.optCleanString("message").orEmpty()
+            return@withContext false to mapRpcErrorToUzbek(rawErr, "Adminni chetlatib bo'lmadi.")
+        }
+        true to null
+    }
+
+    suspend fun transferStoreOwnership(
+        storeId: String,
+        newOwnerIdentifier: String,
+        keepOldOwnerAsAdmin: Boolean
+    ): Pair<Boolean, String?> = withContext(Dispatchers.IO) {
+        val (baseUrl, apiKey) = configuredCredentials()
+            ?: return@withContext false to "Server sozlamalari topilmadi."
+        val rawId = newOwnerIdentifier.trim()
+        if (rawId.length < 4) {
+            return@withContext false to "Yangi eganing email yoki telefon raqamini kiriting."
+        }
+        val cleanedIdentifier = if (rawId.contains("@")) {
+            rawId.lowercase()
+        } else {
+            normalizeUzPhoneNumber(rawId).ifBlank { rawId }
+        }
+
+        val primaryPayload = JSONObject().apply {
+            put("p_store_id", storeId)
+            put("p_new_owner_identifier", cleanedIdentifier)
+            put("p_keep_old_owner_as_admin", keepOldOwnerAsAdmin)
+        }
+        val altPayload = JSONObject().apply {
+            put("p_store_id", storeId)
+            put("p_identifier", cleanedIdentifier)
+            put("p_keep_as_admin", keepOldOwnerAsAdmin)
+        }
+        val altPayload2 = JSONObject().apply {
+            put("p_store_id", storeId)
+            put("p_new_owner_email_or_phone", cleanedIdentifier)
+            put("p_keep_old_owner_as_admin", keepOldOwnerAsAdmin)
+        }
+
+        val res = callRpcWithSignatureFallback(
+            baseUrl = baseUrl,
+            apiKey = apiKey,
+            rpcName = "transfer_store_ownership",
+            payloads = listOf(primaryPayload, altPayload, altPayload2)
+        )
+        if (!res.isSuccess) {
+            Log.w(TAG, "transfer_store_ownership HTTP ${res.httpCode}: ${res.body.take(300)}")
+            return@withContext false to mapRpcErrorToUzbek(
+                res.body,
+                defaultMsg = "Egalikni o'tkazib bo'lmadi. Yangi ega tizimda ro'yxatdan o'tganligini tekshiring."
+            )
+        }
+        val obj = extractRpcResultObject(res.body)
+        if (obj != null && obj.has("success") && !obj.optBoolean("success", true)) {
+            val rawErr = obj.optCleanString("error") ?: obj.optCleanString("message").orEmpty()
+            return@withContext false to mapRpcErrorToUzbek(rawErr, "Egalikni o'tkazib bo'lmadi.")
+        }
+        true to null
+    }
+
+    suspend fun updateStoreContacts(
+        storeId: String,
+        ownerPhone: String,
+        ownerTelegramChatId: String?
+    ): Pair<Boolean, String?> = withContext(Dispatchers.IO) {
+        val (baseUrl, apiKey) = configuredCredentials()
+            ?: return@withContext false to "Server sozlamalari topilmadi."
+        val cleanPhone = normalizeUzPhoneNumber(ownerPhone)
+        if (cleanPhone.filter { it.isDigit() }.length < 7) {
+            return@withContext false to "To'g'ri telefon raqamini kiriting."
+        }
+        val cleanTg = ownerTelegramChatId?.trim()?.takeIf { it.isNotBlank() }
+
+        val primaryPayload = JSONObject().apply {
+            put("p_store_id", storeId)
+            put("p_owner_phone", cleanPhone)
+            if (cleanTg != null) put("p_owner_telegram_chat_id", cleanTg) else put("p_owner_telegram_chat_id", JSONObject.NULL)
+        }
+        val altPayload = JSONObject().apply {
+            put("p_store_id", storeId)
+            put("p_phone", cleanPhone)
+            if (cleanTg != null) put("p_telegram_chat_id", cleanTg) else put("p_telegram_chat_id", JSONObject.NULL)
+        }
+
+        val res = callRpcWithSignatureFallback(
+            baseUrl = baseUrl,
+            apiKey = apiKey,
+            rpcName = "update_store_contacts",
+            payloads = listOf(primaryPayload, altPayload)
+        )
+        if (!res.isSuccess) {
+            Log.w(TAG, "update_store_contacts HTTP ${res.httpCode}: ${res.body.take(300)}")
+            return@withContext false to mapRpcErrorToUzbek(
+                res.body,
+                defaultMsg = "Do'kon aloqa ma'lumotlarini saqlab bo'lmadi."
+            )
+        }
+        true to null
+    }
+
+    suspend fun reviewPendingDeal(
+        dealId: String,
+        approve: Boolean
+    ): Pair<Boolean, String?> = withContext(Dispatchers.IO) {
+        val (baseUrl, apiKey) = configuredCredentials()
+            ?: return@withContext false to "Server sozlamalari topilmadi."
+        val encodedId = URLEncoder.encode(dealId.trim(), "UTF-8")
+        val payload = JSONObject().apply {
+            put("approval_status", if (approve) "published" else "rejected")
+            put("is_active", approve)
+        }
+        val fallbackPayload = JSONObject().apply {
+            put("is_active", approve)
+        }
+        val patched = patchJsonWithFallback(
+            url = "$baseUrl/rest/v1/real_deals?id=eq.$encodedId",
+            apiKey = apiKey,
+            payloads = listOf(payload, fallbackPayload)
+        )
+        if (!patched.first) {
+            Log.w(TAG, "reviewPendingDeal failed: ${patched.second}")
+            return@withContext false to "E'lon holatini yangilab bo'lmadi."
+        }
+        true to null
+    }
+
+    private data class RpcCallResponse(
+        val isSuccess: Boolean,
+        val httpCode: Int,
+        val body: String,
+        val isFunctionNotFound: Boolean = false
+    )
+
+    private fun callRpcWithSignatureFallback(
+        baseUrl: String,
+        apiKey: String,
+        rpcName: String,
+        payloads: List<JSONObject>
+    ): RpcCallResponse {
+        var lastResp = RpcCallResponse(isSuccess = false, httpCode = 0, body = "", isFunctionNotFound = true)
+        for (payload in payloads) {
+            var conn: HttpURLConnection? = null
+            try {
+                val url = URL("$baseUrl/rest/v1/rpc/$rpcName")
+                conn = (url.openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    connectTimeout = 9000
+                    readTimeout = 12000
+                    doOutput = true
+                    setRequestProperty("apikey", apiKey)
+                    setRequestProperty("Authorization", "Bearer ${authBearer(apiKey)}")
+                    setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                    setRequestProperty("Accept", "application/json")
+                }
+                OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { writer ->
+                    writer.write(payload.toString())
+                    writer.flush()
+                }
+                val code = conn.responseCode
+                val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+                val body = stream?.let { s ->
+                    BufferedReader(InputStreamReader(s, Charsets.UTF_8)).use { it.readText() }
+                }.orEmpty()
+                if (code in 200..299) {
+                    return RpcCallResponse(isSuccess = true, httpCode = code, body = body)
+                }
+                val notFound = code == 404 || body.contains("PGRST202") || body.contains("Could not find the function")
+                lastResp = RpcCallResponse(isSuccess = false, httpCode = code, body = body, isFunctionNotFound = notFound)
+                if (!notFound) {
+                    return lastResp
+                }
+            } catch (e: Exception) {
+                lastResp = RpcCallResponse(isSuccess = false, httpCode = 0, body = e.message.orEmpty(), isFunctionNotFound = false)
+                return lastResp
+            } finally {
+                conn?.disconnect()
+            }
+        }
+        return lastResp
+    }
+
+    private fun extractRpcResultObject(rawBody: String): JSONObject? {
+        val trimmed = rawBody.trim()
+        if (trimmed.isBlank()) return null
+        return runCatching {
+            when {
+                trimmed.startsWith("{") -> JSONObject(trimmed)
+                trimmed.startsWith("[") -> JSONArray(trimmed).optJSONObject(0)
+                else -> null
+            }
+        }.getOrNull()
+    }
+
+    private fun mapRpcErrorToUzbek(rawBody: String, defaultMsg: String): String {
+        val lower = rawBody.lowercase()
+        return when {
+            lower.contains("not found") && (lower.contains("user") || lower.contains("profile")) ->
+                "Bunday email yoki telefon raqamli foydalanuvchi topilmadi."
+            lower.contains("own store") || lower.contains("self") ->
+                "O'z do'koningiz chegirmasini band qila olmaysiz."
+            lower.contains("spam") || lower.contains("too many") || lower.contains("rate") || lower.contains("limit") ->
+                "Juda ko'p so'rov yuborildi. Birozdan so'ng qayta urinib ko'ring."
+            lower.contains("stock") || lower.contains("quantity") || lower.contains("qolma") || lower.contains("sold out") ->
+                "Kechirasiz, ushbu mahsulotdan yetarli qoldiq qolmagan."
+            lower.contains("owner") && (lower.contains("only") || lower.contains("permission") || lower.contains("denied")) ->
+                "Bu amal faqat do'kon egasi uchun ruxsat etilgan."
+            lower.contains("already") && lower.contains("owner") ->
+                "Ushbu foydalanuvchi allaqachon do'kon egasi."
+            else -> defaultMsg
+        }
+    }
+
+    private fun parseStoreMemberObject(obj: JSONObject): StoreMember? {
+        val storeId = obj.optCleanString("store_id") ?: return null
+        val userProfileObj = obj.optJSONObject("user_profiles")
+        val role = obj.optCleanString("role")?.lowercase() ?: "admin"
+        val isOwner = role == "owner"
+        val rawPhone = userProfileObj?.optCleanString("phone")
+            ?: obj.optCleanString("phone")
+            ?: obj.optCleanString("member_phone")
+            ?: ""
+        return StoreMember(
+            id = obj.optCleanString("id") ?: "mem_${storeId}_${obj.optCleanString("user_id").orEmpty()}",
+            storeId = storeId,
+            userId = obj.optCleanString("user_id").orEmpty(),
+            role = role,
+            memberTitle = obj.optCleanString("member_title") ?: if (isOwner) "Do'kon egasi" else "Admin",
+            canPostDeals = if (isOwner) true else obj.optBoolean("can_post_deals", true),
+            canManageReservations = if (isOwner) true else obj.optBoolean("can_manage_reservations", true),
+            canReplyComplaints = if (isOwner) true else obj.optBoolean("can_reply_complaints", false),
+            canViewAnalytics = if (isOwner) true else obj.optBoolean("can_view_analytics", false),
+            maxDiscountPercent = if (isOwner) 95 else obj.optInt("max_discount_percent", 30).coerceIn(5, 95),
+            dailyDealLimit = if (isOwner) 100 else obj.optInt("daily_deal_limit", 5).coerceIn(1, 100),
+            isActive = obj.optBoolean("is_active", true),
+            displayName = userProfileObj?.optCleanString("full_name")
+                ?: obj.optCleanString("full_name")
+                ?: obj.optCleanString("member_name")
+                ?: "",
+            phone = normalizeUzPhoneNumber(rawPhone).ifBlank { rawPhone },
+            email = userProfileObj?.optCleanString("email")
+                ?: obj.optCleanString("email")
+                ?: ""
+        )
+    }
+
+    private fun formatAuditDetails(raw: Any?): String {
+        if (raw == null || raw == JSONObject.NULL) return ""
+        return when (raw) {
+            is String -> raw.trim()
+            is JSONObject -> {
+                val parts = mutableListOf<String>()
+                val keys = raw.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    val v = raw.opt(k)?.toString()?.trim().orEmpty()
+                    if (v.isNotBlank() && v != "null") {
+                        parts.add("$k: $v")
+                    }
+                }
+                parts.joinToString(" · ")
+            }
+            else -> raw.toString().trim()
+        }
+    }
+
     suspend fun fetchAllDealsForStore(storeId: String): SupabaseDealsFetchResult = withContext(Dispatchers.IO) {
         val (baseUrl, apiKey) = configuredCredentials()
             ?: return@withContext SupabaseDealsFetchResult(emptyList(), false, "Server sozlamalari topilmadi.")
@@ -934,7 +1784,9 @@ object SupabaseStoreService {
         quantityTotal: Int,
         unit: String = "dona",
         durationHours: Int = 24,
-        description: String = ""
+        description: String = "",
+        createdByLabel: String? = null,
+        approvalStatus: String = "published"
     ): Pair<RealDeal?, String?> = withContext(Dispatchers.IO) {
         val (baseUrl, apiKey) = configuredCredentials()
             ?: return@withContext null to "Server sozlamalari topilmadi."
@@ -959,7 +1811,29 @@ object SupabaseStoreService {
         }
         val expiresAtIso = isoFmt.format(Date(System.currentTimeMillis() + durationHours.coerceIn(1, 168) * 3600_000L))
         val cleanUnit = unit.trim().ifBlank { "dona" }
+        val cleanApproval = if (approvalStatus.equals("pending_owner_approval", ignoreCase = true)) {
+            "pending_owner_approval"
+        } else {
+            "published"
+        }
+        val isActiveNow = cleanApproval == "published"
+        val cleanAuthor = createdByLabel?.trim()?.takeIf { it.isNotBlank() }
 
+        val fullPayloadWithMeta = JSONObject().apply {
+            put("store_id", storeId)
+            put("title", cleanTitle)
+            if (description.isNotBlank()) put("description", description.trim())
+            put("original_price", originalPriceUzs)
+            put("deal_price", dealPriceUzs)
+            put("discount_percent", discountPct)
+            put("quantity_total", quantityTotal)
+            put("quantity_left", quantityTotal)
+            put("unit", cleanUnit)
+            put("expires_at", expiresAtIso)
+            put("is_active", isActiveNow)
+            put("approval_status", cleanApproval)
+            if (cleanAuthor != null) put("created_by_label", cleanAuthor)
+        }
         val fullPayload = JSONObject().apply {
             put("store_id", storeId)
             put("title", cleanTitle)
@@ -971,7 +1845,7 @@ object SupabaseStoreService {
             put("quantity_left", quantityTotal)
             put("unit", cleanUnit)
             put("expires_at", expiresAtIso)
-            put("is_active", true)
+            put("is_active", isActiveNow)
         }
         val standardPayload = JSONObject().apply {
             put("store_id", storeId)
@@ -982,7 +1856,7 @@ object SupabaseStoreService {
             put("quantity_left", quantityTotal)
             put("unit", cleanUnit)
             put("expires_at", expiresAtIso)
-            put("is_active", true)
+            put("is_active", isActiveNow)
         }
         val altPricePayload = JSONObject().apply {
             put("store_id", storeId)
@@ -991,13 +1865,13 @@ object SupabaseStoreService {
             put("deal_price_uzs", dealPriceUzs)
             put("quantity_left", quantityTotal)
             put("expires_at", expiresAtIso)
-            put("is_active", true)
+            put("is_active", isActiveNow)
         }
 
         val res = postJsonWithFallback(
             url = "$baseUrl/rest/v1/real_deals",
             apiKey = apiKey,
-            payloads = listOf(fullPayload, standardPayload, altPricePayload),
+            payloads = listOf(fullPayloadWithMeta, fullPayload, standardPayload, altPricePayload),
             preferRepresentation = true
         )
         if (!res.first) {
@@ -1019,10 +1893,16 @@ object SupabaseStoreService {
             quantityLeft = quantityTotal,
             unit = cleanUnit,
             expiresAt = expiresAtIso,
-            isActive = true
+            isActive = isActiveNow,
+            createdByLabel = cleanAuthor,
+            approvalStatus = cleanApproval
         )
 
-        val enriched = if (created.storeName.isBlank()) created.copy(storeName = storeName) else created
+        val enriched = created.copy(
+            storeName = created.storeName.ifBlank { storeName },
+            createdByLabel = created.createdByLabel ?: cleanAuthor,
+            approvalStatus = created.approvalStatus.ifBlank { cleanApproval }
+        )
         enriched to null
     }
 
@@ -1424,7 +2304,9 @@ object SupabaseStoreService {
                     imageUrl = obj.optCleanString("image_url")
                         ?: obj.optCleanString("photo_url"),
                     isActive = isActive,
-                    createdAt = obj.optCleanString("created_at")
+                    createdAt = obj.optCleanString("created_at"),
+                    createdByLabel = obj.optCleanString("created_by_label"),
+                    approvalStatus = obj.optCleanString("approval_status")?.lowercase() ?: "published"
                 )
             )
         }
@@ -1492,6 +2374,7 @@ object SupabaseStoreService {
             storefrontPhotoUrl = storefrontPhoto ?: legacyPhoto,
             locationVerified = locationVerified,
             isDoorPinVerified = isDoorPinVerified,
+            ownerUserId = obj.optCleanString("owner_user_id"),
             isOwnerVerified = obj.optBoolean("is_owner_verified", false),
             hasVerifiedReceiptBadge = obj.optBoolean("has_verified_receipt_badge", false),
             qualityRating = obj.optDouble("quality_rating", 0.0).takeIf { !it.isNaN() } ?: 0.0,
@@ -1545,6 +2428,7 @@ object SupabaseStoreService {
             communicationRating = communicationRating,
             isDoorPinVerified = isDoorPinVerified,
             locationVerified = locationVerified,
+            ownerUserId = ownerUserId,
             isOwnerVerified = isOwnerVerified,
             hasVerifiedReceiptBadge = hasVerifiedReceiptBadge,
             qrCodeId = qrCodeId,

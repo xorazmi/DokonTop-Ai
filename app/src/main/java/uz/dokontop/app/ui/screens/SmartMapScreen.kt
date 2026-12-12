@@ -13,8 +13,10 @@ import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.BitmapDrawable
+import android.location.Location
 import android.media.ExifInterface
 import android.net.Uri
+import android.os.Build
 import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -162,7 +164,7 @@ fun SmartMapScreen(
     onSelectStore: (String?) -> Unit,
     onOpenStoreProfile: (String) -> Unit,
     onReportStoreIssue: (String) -> Unit = {},
-    onLocationDetected: (Double, Double, Boolean, Boolean) -> Unit,
+    onLocationDetected: (Double, Double, Boolean, Boolean, Boolean) -> Unit,
     onRefreshNearbyStores: (Double, Double) -> Unit,
     onSelectSearchCenter: (Double, Double, String?) -> Unit = { lat, lng, _ -> onRefreshNearbyStores(lat, lng) },
     onShowNotice: (String) -> Unit = {},
@@ -268,15 +270,26 @@ fun SmartMapScreen(
 
     fun handleGpsUnavailable(fromUserRecenter: Boolean) {
         if (fromUserRecenter) {
-            if (uiState.hasLiveGps) {
+            if (uiState.hasLiveGps && !uiState.isMockLocationDetected) {
                 cameraCenterLat = uiState.userLat
                 cameraCenterLng = uiState.userLng
-                onLocationDetected(uiState.userLat, uiState.userLng, true, true)
+                onLocationDetected(uiState.userLat, uiState.userLng, true, true, false)
                 mapViewRef?.controller?.setZoom(15.6)
                 mapViewRef?.controller?.animateTo(GeoPoint(uiState.userLat, uiState.userLng))
+            } else if (uiState.isMockLocationDetected) {
+                onShowNotice("Soxta GPS (Mock Location) aniqlandi! Haqiqiy joylashuvni yoqing.")
             } else {
                 onShowNotice("GPS joylashuvi aniqlanmadi. Hududni filtrdan yoki xaritadan tanlang.")
             }
+        }
+    }
+
+    fun isLocationMocked(location: Location): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            location.isMock
+        } else {
+            @Suppress("DEPRECATION")
+            location.isFromMockProvider
         }
     }
 
@@ -293,7 +306,9 @@ fun SmartMapScreen(
             try {
                 val fused = LocationServices.getFusedLocationProviderClient(context)
                 fused.lastLocation.addOnSuccessListener { loc ->
-                    if (loc != null && loc.latitude in 37.0..46.0 && loc.longitude in 55.0..74.0) {
+                    if (loc != null && isLocationMocked(loc)) {
+                        onLocationDetected(loc.latitude, loc.longitude, false, false, true)
+                    } else if (loc != null && loc.latitude in 37.0..46.0 && loc.longitude in 55.0..74.0) {
                         val shouldMoveMap = fromUserRecenter || !uiState.isCustomSearchCenter
                         if (shouldMoveMap) {
                             cameraCenterLat = loc.latitude
@@ -301,7 +316,7 @@ fun SmartMapScreen(
                             mapViewRef?.controller?.setZoom(15.6)
                             mapViewRef?.controller?.animateTo(GeoPoint(loc.latitude, loc.longitude))
                         }
-                        onLocationDetected(loc.latitude, loc.longitude, true, fromUserRecenter)
+                        onLocationDetected(loc.latitude, loc.longitude, true, fromUserRecenter, false)
                     } else {
                         handleGpsUnavailable(fromUserRecenter)
                     }
@@ -1265,7 +1280,34 @@ fun SmartMapScreen(
                             }
                         )
 
-                        if (!within100m) {
+                        if (uiState.isMockLocationDetected) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = DokonColors.DangerRedSoft,
+                                border = BorderStroke(1.dp, DokonColors.DangerRedBorder),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("add_store_mock_gps_warning")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Warning,
+                                        contentDescription = null,
+                                        tint = DokonColors.DangerRed,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = "Soxta GPS (Mock Location) aniqlandi! Yangi do'kon qo'shish uchun soxta joylashuvni o'chiring va haqiqiy GPS ni yoqing.",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = DokonColors.DangerRedDark
+                                    )
+                                }
+                            }
+                        } else if (!within100m) {
                             Surface(
                                 shape = RoundedCornerShape(12.dp),
                                 color = DokonColors.DangerRedSoft,
@@ -1632,7 +1674,7 @@ fun SmartMapScreen(
                                         }
                                     }
                                 },
-                                enabled = !isSubmitting && !isProcessingPhoto && within100m && newName.isNotBlank() && capturedPhotoBytes != null,
+                                enabled = !uiState.isMockLocationDetected && !isSubmitting && !isProcessingPhoto && within100m && newName.isNotBlank() && capturedPhotoBytes != null,
                                 colors = ButtonDefaults.buttonColors(containerColor = DokonColors.BrandRose),
                                 modifier = Modifier.testTag("add_store_submit_button")
                             ) {
@@ -2454,7 +2496,7 @@ private fun createLiveGpsDotDrawable(context: Context): BitmapDrawable {
     return BitmapDrawable(context.resources, bitmap)
 }
 
-private fun processCapturedStorePhoto(file: File): Pair<ByteArray, Bitmap>? {
+internal fun processCapturedStorePhoto(file: File): Pair<ByteArray, Bitmap>? {
     return try {
         val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(file.absolutePath, boundsOpts)

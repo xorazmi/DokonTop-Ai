@@ -398,6 +398,7 @@ data class Store(
     val communicationRating: Double = 0.0,
     val isDoorPinVerified: Boolean = false,
     val locationVerified: Boolean = false,
+    val ownerUserId: String? = null,
     val isOwnerVerified: Boolean = false,
     val hasVerifiedReceiptBadge: Boolean = false,
     val qrCodeId: String? = null,
@@ -577,8 +578,16 @@ data class RealDeal(
     val expiresAt: String? = null,
     val imageUrl: String? = null,
     val isActive: Boolean = true,
-    val createdAt: String? = null
+    val createdAt: String? = null,
+    val createdByLabel: String? = null,
+    val approvalStatus: String = "published"
 ) {
+    val isPendingOwnerApproval: Boolean
+        get() = approvalStatus.equals("pending_owner_approval", ignoreCase = true)
+
+    val isPublished: Boolean
+        get() = approvalStatus.isBlank() || approvalStatus.equals("published", ignoreCase = true)
+
     val effectiveDiscountPercent: Int
         get() = when {
             discountPercent > 0 -> discountPercent
@@ -683,6 +692,71 @@ data class UserProfile(
         }
 }
 
+data class StoreClaimRequest(
+    val id: String = "",
+    val storeId: String,
+    val storeName: String = "",
+    val ownerPhone: String,
+    val ownerTelegramChatId: String? = null,
+    val proofPhotoUrl: String? = null,
+    val proofNote: String = "",
+    val status: String = "pending",
+    val userId: String = "",
+    val createdAt: String? = null,
+    val createdAtEpochSec: Long? = null
+) {
+    val isPending: Boolean
+        get() = status.equals("pending", ignoreCase = true)
+
+    val isRejected: Boolean
+        get() = status.equals("rejected", ignoreCase = true)
+
+    val isApproved: Boolean
+        get() = status.equals("approved", ignoreCase = true)
+}
+
+data class StoreMember(
+    val id: String = "",
+    val storeId: String,
+    val userId: String = "",
+    val role: String = "admin",
+    val memberTitle: String = "",
+    val canPostDeals: Boolean = true,
+    val canManageReservations: Boolean = true,
+    val canReplyComplaints: Boolean = false,
+    val canViewAnalytics: Boolean = false,
+    val maxDiscountPercent: Int = 30,
+    val dailyDealLimit: Int = 5,
+    val isActive: Boolean = true,
+    val displayName: String = "",
+    val phone: String = "",
+    val email: String = ""
+) {
+    val isOwner: Boolean
+        get() = role.equals("owner", ignoreCase = true)
+
+    val isAdmin: Boolean
+        get() = !isOwner
+
+    val readableLabel: String
+        get() {
+            val baseName = displayName.ifBlank { memberTitle }.ifBlank { email.substringBefore("@") }.ifBlank { "Xodim" }
+            val prefix = if (isOwner) "Ega" else "Admin"
+            val contact = phone.ifBlank { email }
+            return if (contact.isNotBlank()) "$prefix: $baseName ($contact)" else "$prefix: $baseName"
+        }
+}
+
+data class StoreAuditLog(
+    val id: String = "",
+    val actorLabel: String = "",
+    val actorRole: String = "",
+    val action: String = "",
+    val createdAt: String? = null,
+    val details: String = "",
+    val createdAtEpochSec: Long? = null
+)
+
 data class AiSearchSignalRecord(
     val id: String,
     val queryText: String,
@@ -786,9 +860,18 @@ data class DokonTopUiState(
     val authProfile: UserProfile? = null,
     val isAuthLoading: Boolean = false,
     val isUpdatingRole: Boolean = false,
+    val isUpdatingProfilePhone: Boolean = false,
     val buyerReservations: List<RealDealReservation> = emptyList(),
     val isFetchingBuyerReservations: Boolean = false,
     val managedStore: Store? = null,
+    val activeStoreMembership: StoreMember? = null,
+    val storeMembers: List<StoreMember> = emptyList(),
+    val storeAuditLogs: List<StoreAuditLog> = emptyList(),
+    val isFetchingTeamData: Boolean = false,
+    val isSavingTeamAction: Boolean = false,
+    val storeClaimRequests: List<StoreClaimRequest> = emptyList(),
+    val isFetchingClaimStatus: Boolean = false,
+    val isSubmittingStoreClaim: Boolean = false,
     val sellerStoreDeals: List<RealDeal> = emptyList(),
     val sellerStoreReservations: List<RealDealReservation> = emptyList(),
     val isFetchingBusinessData: Boolean = false,
@@ -796,5 +879,6 @@ data class DokonTopUiState(
     val isSavingSellerDeal: Boolean = false,
     val isRunningSellerAiRadar: Boolean = false,
     val sellerAiRadarReport: SellerAiRadarReport? = null,
+    val isMockLocationDetected: Boolean = false,
     val snackbarMessage: String? = null
 )
