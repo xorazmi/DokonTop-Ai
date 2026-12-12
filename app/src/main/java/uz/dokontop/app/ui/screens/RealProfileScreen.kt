@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ConfirmationNumber
 import androidx.compose.material.icons.rounded.Email
@@ -31,6 +32,7 @@ import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Phone
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.ShoppingBag
 import androidx.compose.material.icons.rounded.Storefront
 import androidx.compose.material.icons.rounded.Visibility
@@ -66,6 +68,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import uz.dokontop.app.data.RealDealReservation
 import uz.dokontop.app.data.UserProfile
+import uz.dokontop.app.data.formatCountdownHms
 import uz.dokontop.app.ui.components.CrispCard
 import uz.dokontop.app.ui.components.SegmentedPillSwitch
 import uz.dokontop.app.ui.theme.DokonColors
@@ -78,6 +81,7 @@ fun RealProfileScreen(
     isUpdatingRole: Boolean,
     buyerReservations: List<RealDealReservation>,
     isFetchingBuyerReservations: Boolean,
+    nowEpochSec: Long,
     onSignIn: (email: String, password: String, onResult: (Boolean, String?) -> Unit) -> Unit,
     onSignUp: (
         fullName: String,
@@ -89,12 +93,13 @@ fun RealProfileScreen(
     ) -> Unit,
     onSwitchRole: (String) -> Unit,
     onRefreshReservations: () -> Unit,
+    onCompleteBuyerReservation: (RealDealReservation) -> Unit,
     onOpenBusinessTab: () -> Unit,
     onSignOut: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     LaunchedEffect(authProfile?.userId, authProfile?.phone) {
-        if (authProfile != null && authProfile.phone.isNotBlank()) {
+        if (authProfile != null) {
             onRefreshReservations()
         }
     }
@@ -116,8 +121,10 @@ fun RealProfileScreen(
                 isUpdatingRole = isUpdatingRole,
                 buyerReservations = buyerReservations,
                 isFetchingReservations = isFetchingBuyerReservations,
+                nowEpochSec = nowEpochSec,
                 onSwitchRole = onSwitchRole,
                 onRefreshReservations = onRefreshReservations,
+                onCompleteBuyerReservation = onCompleteBuyerReservation,
                 onOpenBusinessTab = onOpenBusinessTab,
                 onSignOut = onSignOut
             )
@@ -422,11 +429,20 @@ private fun AuthenticatedProfileView(
     isUpdatingRole: Boolean,
     buyerReservations: List<RealDealReservation>,
     isFetchingReservations: Boolean,
+    nowEpochSec: Long,
     onSwitchRole: (String) -> Unit,
     onRefreshReservations: () -> Unit,
+    onCompleteBuyerReservation: (RealDealReservation) -> Unit,
     onOpenBusinessTab: () -> Unit,
     onSignOut: () -> Unit
 ) {
+    val activeReservations = remember(buyerReservations, nowEpochSec) {
+        buyerReservations.filter { it.isActivePending(nowEpochSec) }
+    }
+    val closedOrExpiredReservations = remember(buyerReservations, nowEpochSec) {
+        buyerReservations.filterNot { it.isActivePending(nowEpochSec) }
+    }
+
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
@@ -624,7 +640,7 @@ private fun AuthenticatedProfileView(
                     )
                     Text(
                         text = if (buyerReservations.isNotEmpty()) {
-                            "${buyerReservations.size} ta real bandlov"
+                            "${activeReservations.size} ta faol · jami ${buyerReservations.size} ta bandlov"
                         } else {
                             "Telefon raqamingiz bo'yicha DT-kodlar"
                         },
@@ -702,8 +718,32 @@ private fun AuthenticatedProfileView(
                 }
             }
         } else {
-            items(buyerReservations, key = { it.id.ifBlank { it.reservationCode } }) { res ->
-                BuyerReservationCard(reservation = res)
+            if (activeReservations.isNotEmpty()) {
+                items(activeReservations, key = { "active_${it.id.ifBlank { it.reservationCode }}" }) { res ->
+                    BuyerReservationCard(
+                        reservation = res,
+                        nowEpochSec = nowEpochSec,
+                        onMarkReceived = { onCompleteBuyerReservation(res) }
+                    )
+                }
+            }
+
+            if (closedOrExpiredReservations.isNotEmpty()) {
+                item {
+                    Text(
+                        text = "Yakunlangan va muddati tugagan (${closedOrExpiredReservations.size})",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                        color = DokonColors.TextSecondary,
+                        modifier = Modifier.padding(top = 6.dp, start = 2.dp)
+                    )
+                }
+                items(closedOrExpiredReservations, key = { "closed_${it.id.ifBlank { it.reservationCode }}" }) { res ->
+                    BuyerReservationCard(
+                        reservation = res,
+                        nowEpochSec = nowEpochSec,
+                        onMarkReceived = { onCompleteBuyerReservation(res) }
+                    )
+                }
             }
         }
     }
@@ -777,20 +817,29 @@ private fun RoleOptionCard(
 }
 
 @Composable
-private fun BuyerReservationCard(reservation: RealDealReservation) {
-    val (statusLabel, statusBg, statusFg) = when (reservation.status.lowercase()) {
+private fun BuyerReservationCard(
+    reservation: RealDealReservation,
+    nowEpochSec: Long,
+    onMarkReceived: () -> Unit
+) {
+    val effectiveStatus = reservation.effectiveStatus(nowEpochSec)
+    val isActivePending = effectiveStatus == "pending"
+    val remainingSec = reservation.remainingValiditySeconds(nowEpochSec)
+    val (statusLabel, statusBg, statusFg) = when (effectiveStatus) {
         "completed" -> Triple("Topshirildi ✓", DokonColors.QualityGreenSoft, DokonColors.QualityGreenDark)
         "cancelled" -> Triple("Bekor qilindi", DokonColors.DangerRedSoft, DokonColors.DangerRed)
+        "expired" -> Triple("Muddati tugagan", DokonColors.SubtleSurface, DokonColors.TextSecondary)
         else -> Triple("Kutilmoqda", DokonColors.WarningAmberSoft, DokonColors.WarningAmberDark)
     }
 
     CrispCard(
         modifier = Modifier.fillMaxWidth(),
-        cornerRadius = 18.dp
+        cornerRadius = 18.dp,
+        borderColor = if (isActivePending) DokonColors.CardBorder else DokonColors.CardBorder.copy(alpha = 0.7f)
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -799,7 +848,7 @@ private fun BuyerReservationCard(reservation: RealDealReservation) {
             ) {
                 Surface(
                     shape = RoundedCornerShape(10.dp),
-                    color = DokonColors.JetBlack
+                    color = if (isActivePending) DokonColors.JetBlack else DokonColors.TextSecondary
                 ) {
                     Text(
                         text = reservation.reservationCode,
@@ -848,6 +897,58 @@ private fun BuyerReservationCard(reservation: RealDealReservation) {
                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                     color = DokonColors.TextPrimary
                 )
+            }
+
+            if (isActivePending) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = DokonColors.WarningAmberSoft,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Schedule,
+                            contentDescription = null,
+                            tint = DokonColors.WarningAmberDark,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text(
+                            text = "Amal qilish vaqti: ${formatCountdownHms(remainingSec)} qoldi",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                            color = DokonColors.WarningAmberDark
+                        )
+                    }
+                }
+
+                if (reservation.id.isNotBlank()) {
+                    Button(
+                        onClick = onMarkReceived,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = DokonColors.QualityGreenDark,
+                            contentColor = Color.White
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("profile_complete_res_${reservation.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Check,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Mahsulotni oldim ✓",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                        )
+                    }
+                }
             }
         }
     }

@@ -346,6 +346,9 @@ fun DokonTopApp(
                 }
 
                 ShopperTab.DEALS -> {
+                    val defaultBuyerPhone = remember(uiState.authProfile?.phone, uiState.buyerReservations, uiState.realDealReservations) {
+                        viewModel.getDefaultBuyerPhone()
+                    }
                     RealDealsScreen(
                         realDeals = uiState.realDeals,
                         reservations = uiState.realDealReservations,
@@ -357,7 +360,12 @@ fun DokonTopApp(
                         },
                         onReserveDeal = { deal, buyerPhone, quantity, onResult ->
                             viewModel.reserveRealDeal(deal, buyerPhone, quantity, onResult)
-                        }
+                        },
+                        managedStoreId = uiState.authProfile?.managedStoreId,
+                        defaultBuyerPhone = defaultBuyerPhone,
+                        onManageOwnStore = if (ShopperTab.BUSINESS in visibleTabs) {
+                            { currentTab = ShopperTab.BUSINESS }
+                        } else null
                     )
                 }
 
@@ -373,6 +381,7 @@ fun DokonTopApp(
                             isSavingSellerDeal = uiState.isSavingSellerDeal,
                             isRunningSellerAiRadar = uiState.isRunningSellerAiRadar,
                             sellerAiRadarReport = uiState.sellerAiRadarReport,
+                            nowEpochSec = uiState.nowEpochSec,
                             onSearchApprovedStores = { query, onResult ->
                                 viewModel.searchApprovedStoresForLinking(query, onResult)
                             },
@@ -394,6 +403,9 @@ fun DokonTopApp(
                             onDeactivateDeal = { dealId -> viewModel.deactivateSellerRealDeal(dealId) },
                             onUpdateReservationStatus = { reservationId, status ->
                                 viewModel.updateSellerReservationStatus(reservationId, status)
+                            },
+                            onBulkUpdateReservationStatus = { reservationIds, status ->
+                                viewModel.bulkUpdateSellerReservationsStatus(reservationIds, status)
                             },
                             onRunAiRadar = { viewModel.runSellerAiDemandRadar() }
                         )
@@ -435,6 +447,7 @@ fun DokonTopApp(
                             isUpdatingRole = uiState.isUpdatingRole,
                             buyerReservations = uiState.buyerReservations,
                             isFetchingBuyerReservations = uiState.isFetchingBuyerReservations,
+                            nowEpochSec = uiState.nowEpochSec,
                             onSignIn = { email, password, onResult ->
                                 viewModel.signIn(email, password, onResult)
                             },
@@ -443,6 +456,7 @@ fun DokonTopApp(
                             },
                             onSwitchRole = { role -> viewModel.switchUserRole(role) },
                             onRefreshReservations = { viewModel.refreshBuyerReservations(silent = false) },
+                            onCompleteBuyerReservation = { res -> viewModel.completeBuyerReservation(res) },
                             onOpenBusinessTab = {
                                 if (ShopperTab.BUSINESS in visibleTabs) {
                                     currentTab = ShopperTab.BUSINESS
@@ -473,8 +487,8 @@ fun DokonTopApp(
                 val activeRealDealsCount = remember(uiState.realDeals) {
                     uiState.realDeals.count { it.isActive && it.quantityLeft > 0 }
                 }
-                val pendingBusinessResCount = remember(uiState.sellerStoreReservations) {
-                    uiState.sellerStoreReservations.count { it.status.equals("pending", ignoreCase = true) }
+                val pendingBusinessResCount = remember(uiState.sellerStoreReservations, uiState.nowEpochSec) {
+                    uiState.sellerStoreReservations.count { it.isActivePending(uiState.nowEpochSec) }
                 }
                 ShopperFloatingBottomDock(
                     visibleTabs = visibleTabs,
@@ -575,6 +589,14 @@ fun DokonTopApp(
                             realDeals = uiState.realDeals.filter {
                                 it.storeId == metric.store.id && it.isActive && it.quantityLeft > 0
                             },
+                            managedStoreId = uiState.authProfile?.managedStoreId,
+                            defaultBuyerPhone = viewModel.getDefaultBuyerPhone(),
+                            onManageOwnStore = if (ShopperTab.BUSINESS in visibleTabs) {
+                                {
+                                    overlayStack.clear()
+                                    currentTab = ShopperTab.BUSINESS
+                                }
+                            } else null,
                             onReserveRealDeal = { deal, buyerPhone, quantity, onResult ->
                                 viewModel.reserveRealDeal(deal, buyerPhone, quantity, onResult)
                             }

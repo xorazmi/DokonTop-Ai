@@ -588,6 +588,30 @@ data class RealDeal(
         }
 }
 
+const val RESERVATION_VALIDITY_SECONDS = 2 * 3600L
+
+fun normalizeUzPhoneNumber(raw: String): String {
+    val digits = raw.filter { it.isDigit() }
+    if (digits.isEmpty()) return ""
+    return when {
+        digits.length == 9 -> "+998$digits"
+        digits.length == 12 && digits.startsWith("998") -> "+$digits"
+        else -> "+$digits"
+    }
+}
+
+fun formatCountdownHms(remainingSeconds: Long): String {
+    val safe = remainingSeconds.coerceAtLeast(0L)
+    val hrs = safe / 3600L
+    val mins = (safe % 3600L) / 60L
+    val secs = safe % 60L
+    return if (hrs > 0L) {
+        "%02d:%02d:%02d".format(hrs, mins, secs)
+    } else {
+        "%02d:%02d".format(mins, secs)
+    }
+}
+
 data class RealDealReservation(
     val id: String = "",
     val reservationCode: String,
@@ -602,7 +626,25 @@ data class RealDealReservation(
     val status: String = "pending",
     val notificationChannel: String? = null,
     val createdAtEpochSec: Long = System.currentTimeMillis() / 1000L
-)
+) {
+    fun expiresAtEpochSec(): Long = createdAtEpochSec + RESERVATION_VALIDITY_SECONDS
+
+    fun remainingValiditySeconds(nowEpochSec: Long): Long =
+        (expiresAtEpochSec() - nowEpochSec).coerceAtLeast(0L)
+
+    fun effectiveStatus(nowEpochSec: Long): String {
+        val lower = status.lowercase()
+        return when {
+            lower == "completed" -> "completed"
+            lower == "cancelled" -> "cancelled"
+            lower == "expired" -> "expired"
+            createdAtEpochSec > 0L && nowEpochSec >= expiresAtEpochSec() -> "expired"
+            else -> "pending"
+        }
+    }
+
+    fun isActivePending(nowEpochSec: Long): Boolean = effectiveStatus(nowEpochSec) == "pending"
+}
 
 data class AiStoreMatch(
     val storeId: String,

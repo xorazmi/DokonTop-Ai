@@ -45,6 +45,12 @@ data class SupabaseReservationResult(
     val errorMessage: String? = null
 )
 
+data class SupabaseReservationsFetchResult(
+    val reservations: List<RealDealReservation>,
+    val isSuccess: Boolean,
+    val errorMessage: String? = null
+)
+
 data class StoreOwnerContact(
     val storeId: String,
     val storeName: String,
@@ -373,8 +379,8 @@ object SupabaseStoreService {
                 errorMessage = "Supabase kalitlari sozlanmagan"
             )
 
-        val cleanPhone = buyerPhone.trim()
-        if (cleanPhone.length < 7) {
+        val cleanPhone = normalizeUzPhoneNumber(buyerPhone)
+        if (cleanPhone.filter { it.isDigit() }.length < 7) {
             return@withContext SupabaseReservationResult(
                 isSuccess = false,
                 errorMessage = "Iltimos, to'g'ri telefon raqamingizni kiriting"
@@ -418,10 +424,12 @@ object SupabaseStoreService {
             )
         }
 
-        val insertedId = runCatching {
-            val arr = JSONArray(insertResponse.second.orEmpty())
-            arr.optJSONObject(0)?.optString("id").orEmpty()
-        }.getOrDefault("")
+        val insertedObj = runCatching {
+            JSONArray(insertResponse.second.orEmpty()).optJSONObject(0)
+        }.getOrNull()
+        val insertedId = insertedObj?.optCleanString("id").orEmpty()
+        val insertedCreatedAtEpochSec = parseIsoTimestampToEpochSec(insertedObj?.optCleanString("created_at"))
+            ?: (System.currentTimeMillis() / 1000L)
 
         // 2. Best-effort decrement `quantity_left` on `real_deals`
         val nextQtyLeft = (deal.quantityLeft - safeQty).coerceAtLeast(0)
@@ -506,7 +514,8 @@ object SupabaseStoreService {
             totalPriceUzs = totalPrice,
             savedAmountUzs = savedAmount,
             status = "pending",
-            notificationChannel = notificationChannel
+            notificationChannel = notificationChannel,
+            createdAtEpochSec = insertedCreatedAtEpochSec
         )
 
         SupabaseReservationResult(
@@ -845,7 +854,7 @@ object SupabaseStoreService {
     ): Pair<Boolean, String?> = withContext(Dispatchers.IO) {
         val (baseUrl, apiKey) = configuredCredentials()
             ?: return@withContext false to "Server sozlamalari topilmadi."
-        val cleanPhone = ownerPhone.trim()
+        val cleanPhone = normalizeUzPhoneNumber(ownerPhone)
         if (cleanPhone.filter { it.isDigit() }.length < 7) {
             return@withContext false to "To'g'ri aloqa telefon raqamini kiriting."
         }
@@ -1033,23 +1042,58 @@ object SupabaseStoreService {
         true to null
     }
 
-    suspend fun fetchReservationsByBuyerPhone(buyerPhone: String): List<RealDealReservation> =
+    suspend fun fetchReservationsByBuyerPhone(buyerPhone: String): SupabaseReservationsFetchResult =
         withContext(Dispatchers.IO) {
-            val (baseUrl, apiKey) = configuredCredentials() ?: return@withContext emptyList()
-            val cleanPhone = buyerPhone.trim()
-            if (cleanPhone.length < 7) return@withContext emptyList()
-            val encodedPhone = URLEncoder.encode(cleanPhone, "UTF-8")
+            val (baseUrl, apiKey) = configuredCredentials()
+                ?: return@withContext SupabaseReservationsFetchResult(
+                    reservations = emptyList(),
+                    isSuccess = false,
+                    errorMessage = "Server sozlamalari topilmadi."
+                )
+            val normalized = normalizeUzPhoneNumber(buyerPhone)
+            val digits = normalized.filter { it.isDigit() }
+            if (digits.length < 7) {
+                return@withContext SupabaseReservationsFetchResult(
+                    reservations = emptyList(),
+                    isSuccess = true
+                )
+            }
+            val encodedNormalized = URLEncoder.encode(normalized, "UTF-8")
+
+            // Match both standardized "+998XXXXXXXXX" and any older rows stored with spaces/hyphens
+            val ilikePattern = if (digits.length >= 9) {
+                val last9 = digits.takeLast(9)
+                "*${last9.substring(0, 2)}*${last9.substring(2, 5)}*${last9.substring(5, 7)}*${last9.substring(7, 9)}*"
+            } else {
+                "*$digits*"
+            }
+            val encodedIlike = URLEncoder.encode(ilikePattern, "UTF-8")
 
             val endpoints = listOf(
-                "$baseUrl/rest/v1/deal_reservations?buyer_phone=eq.$encodedPhone&select=*,real_deals(title),stores(name)&order=created_at.desc&limit=50",
-                "$baseUrl/rest/v1/deal_reservations?buyer_phone=eq.$encodedPhone&select=*&order=created_at.desc&limit=50"
+                "$baseUrl/rest/v1/deal_reservations?buyer_phone=ilike.$encodedIlike&select=*,real_deals(title),stores(name)&order=created_at.desc&limit=50",
+                "$baseUrl/rest/v1/deal_reservations?buyer_phone=eq.$encodedNormalized&select=*,real_deals(title),stores(name)&order=created_at.desc&limit=50",
+                "$baseUrl/rest/v1/deal_reservations?buyer_phone=ilike.$encodedIlike&select=*&order=created_at.desc&limit=50",
+                "$baseUrl/rest/v1/deal_reservations?buyer_phone=eq.$encodedNormalized&select=*&order=created_at.desc&limit=50"
             )
-            fetchReservationsFromEndpoints(endpoints, apiKey)
+            val result = fetchReservationsFromEndpoints(endpoints, apiKey)
+            if (!result.isSuccess) return@withContext result
+
+            val filtered = result.reservations.filter { res ->
+                val resNorm = normalizeUzPhoneNumber(res.buyerPhone)
+                resNorm == normalized ||
+                    (digits.length >= 9 && resNorm.filter { it.isDigit() }.endsWith(digits.takeLast(9)))
+            }
+            SupabaseReservationsFetchResult(reservations = filtered, isSuccess = true)
         }
 
-    suspend fun fetchReservationsByStore(storeId: String): List<RealDealReservation> =
+    suspend fun fetchReservationsByStore(storeId: String): SupabaseReservationsFetchResult =
         withContext(Dispatchers.IO) {
-            val (baseUrl, apiKey) = configuredCredentials() ?: return@withContext emptyList()
+            val (baseUrl, apiKey) = configuredCredentials()
+                ?: return@withContext SupabaseReservationsFetchResult(
+                    reservations = emptyList(),
+                    isSuccess = false,
+                    errorMessage = "Server sozlamalari topilmadi."
+                )
             val encodedId = URLEncoder.encode(storeId.trim(), "UTF-8")
             val endpoints = listOf(
                 "$baseUrl/rest/v1/deal_reservations?store_id=eq.$encodedId&select=*,real_deals(title),stores(name)&order=created_at.desc&limit=100",
@@ -1067,6 +1111,7 @@ object SupabaseStoreService {
         val safeStatus = when (newStatus.lowercase()) {
             "completed" -> "completed"
             "cancelled" -> "cancelled"
+            "expired" -> "expired"
             else -> "pending"
         }
         val encodedId = URLEncoder.encode(reservationId.trim(), "UTF-8")
@@ -1080,6 +1125,53 @@ object SupabaseStoreService {
             return@withContext false to "Bandlov holatini yangilab bo'lmadi."
         }
         true to null
+    }
+
+    suspend fun cancelReservationAndRestoreQuantity(
+        reservation: RealDealReservation
+    ): Pair<Boolean, String?> = withContext(Dispatchers.IO) {
+        val (updated, err) = updateReservationStatus(reservation.id, "cancelled")
+        if (!updated) return@withContext false to err
+
+        val creds = configuredCredentials()
+        if (creds != null && reservation.dealId.isNotBlank() && reservation.quantity > 0) {
+            val (baseUrl, apiKey) = creds
+            val currentQty = fetchDealQuantityLeft(baseUrl, apiKey, reservation.dealId)
+            if (currentQty != null) {
+                patchRealDealQuantity(
+                    baseUrl = baseUrl,
+                    apiKey = apiKey,
+                    dealId = reservation.dealId,
+                    nextQuantityLeft = (currentQty + reservation.quantity).coerceAtLeast(0)
+                )
+            }
+        }
+        true to null
+    }
+
+    private fun fetchDealQuantityLeft(baseUrl: String, apiKey: String, dealId: String): Int? {
+        var conn: HttpURLConnection? = null
+        return try {
+            val encodedId = URLEncoder.encode(dealId.trim(), "UTF-8")
+            val url = URL("$baseUrl/rest/v1/real_deals?id=eq.$encodedId&select=quantity_left&limit=1")
+            conn = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 6000
+                readTimeout = 8000
+                setRequestProperty("apikey", apiKey)
+                setRequestProperty("Authorization", "Bearer ${authBearer(apiKey)}")
+                setRequestProperty("Accept", "application/json")
+            }
+            if (conn.responseCode !in 200..299) return null
+            val body = BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8)).use { it.readText() }
+            val obj = JSONArray(body).optJSONObject(0) ?: return null
+            if (obj.has("quantity_left") && !obj.isNull("quantity_left")) obj.optInt("quantity_left", 0) else null
+        } catch (e: Exception) {
+            Log.w(TAG, "fetchDealQuantityLeft failed: ${e.message}")
+            null
+        } finally {
+            conn?.disconnect()
+        }
     }
 
     suspend fun fetchRecentAiSearchSignals(limit: Int = 35): List<AiSearchSignalRecord> =
@@ -1128,7 +1220,8 @@ object SupabaseStoreService {
     private fun fetchReservationsFromEndpoints(
         endpoints: List<String>,
         apiKey: String
-    ): List<RealDealReservation> {
+    ): SupabaseReservationsFetchResult {
+        var lastError: String? = null
         for (endpoint in endpoints) {
             var conn: HttpURLConnection? = null
             try {
@@ -1140,16 +1233,28 @@ object SupabaseStoreService {
                     setRequestProperty("Authorization", "Bearer ${authBearer(apiKey)}")
                     setRequestProperty("Accept", "application/json")
                 }
-                if (conn.responseCode !in 200..299) continue
+                val code = conn.responseCode
+                if (code !in 200..299) {
+                    lastError = "HTTP $code"
+                    continue
+                }
                 val body = BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8)).use { it.readText() }
-                return parseDealReservations(body)
+                return SupabaseReservationsFetchResult(
+                    reservations = parseDealReservations(body),
+                    isSuccess = true
+                )
             } catch (e: Exception) {
+                lastError = e.message
                 Log.w(TAG, "fetchReservationsFromEndpoints failed: ${e.message}")
             } finally {
                 conn?.disconnect()
             }
         }
-        return emptyList()
+        return SupabaseReservationsFetchResult(
+            reservations = emptyList(),
+            isSuccess = false,
+            errorMessage = "Bandlovlarni yuklab bo'lmadi. Internet aloqasini tekshiring."
+        )
     }
 
     private fun patchJsonWithFallback(
@@ -1209,6 +1314,10 @@ object SupabaseStoreService {
             val storeName = joinedStore?.optCleanString("name")
                 ?: obj.optCleanString("store_name")
                 ?: ""
+            val createdEpoch = parseIsoTimestampToEpochSec(obj.optCleanString("created_at"))
+                ?: (System.currentTimeMillis() / 1000L)
+            val rawBuyerPhone = obj.optCleanString("buyer_phone").orEmpty()
+            val normalizedBuyerPhone = normalizeUzPhoneNumber(rawBuyerPhone).ifBlank { rawBuyerPhone }
             list.add(
                 RealDealReservation(
                     id = id,
@@ -1217,15 +1326,43 @@ object SupabaseStoreService {
                     storeId = obj.optCleanString("store_id").orEmpty(),
                     storeName = storeName,
                     dealTitle = dealTitle,
-                    buyerPhone = obj.optCleanString("buyer_phone").orEmpty(),
+                    buyerPhone = normalizedBuyerPhone,
                     quantity = obj.optInt("quantity", 1).coerceAtLeast(1),
                     totalPriceUzs = obj.optFlexibleInt("total_price", "total_price_uzs"),
                     savedAmountUzs = obj.optFlexibleInt("saved_amount", "saved_amount_uzs"),
-                    status = obj.optCleanString("status")?.lowercase() ?: "pending"
+                    status = obj.optCleanString("status")?.lowercase() ?: "pending",
+                    createdAtEpochSec = createdEpoch
                 )
             )
         }
         return list
+    }
+
+    private fun parseIsoTimestampToEpochSec(raw: String?): Long? {
+        val text = raw?.trim()?.takeIf { it.isNotBlank() } ?: return null
+        // Normalize ISO-8601 variants: strip fractional seconds and normalize trailing Z / +00:00
+        val clean = text
+            .replace(" ", "T")
+            .replace(Regex("\\.\\d+"), "")
+            .replace(Regex("([+-]\\d\\d):(\\d\\d)$")) { "${it.groupValues[1]}${it.groupValues[2]}" }
+            .replace(Regex("([+-]\\d\\d)$")) { "${it.groupValues[1]}00" }
+            .replace("Z", "+0000")
+        val patterns = listOf(
+            "yyyy-MM-dd'T'HH:mm:ssZ",
+            "yyyy-MM-dd'T'HH:mm:ss"
+        )
+        for (pattern in patterns) {
+            try {
+                val fmt = SimpleDateFormat(pattern, Locale.US).apply {
+                    timeZone = TimeZone.getTimeZone("UTC")
+                }
+                val date = fmt.parse(clean)
+                if (date != null) return date.time / 1000L
+            } catch (_: Exception) {
+                // try next pattern
+            }
+        }
+        return null
     }
 
     // ---------- JSON PARSING ----------

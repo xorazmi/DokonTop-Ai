@@ -53,6 +53,7 @@ class DokonTopViewModel(application: Application) : AndroidViewModel(application
         if (isPureRealMode) {
             refreshNearbyStores(silent = true)
             refreshRealDeals(silent = true)
+            startCountdownTicker()
             if (FeatureFlags.ENABLE_PROFILE_AUTH) {
                 restoreAuthSessionAsync()
             }
@@ -631,16 +632,29 @@ class DokonTopViewModel(application: Application) : AndroidViewModel(application
         quantity: Int,
         onResult: (SupabaseReservationResult) -> Unit
     ) {
+        val managedStoreId = _uiState.value.authProfile?.managedStoreId?.trim().orEmpty()
+        if (managedStoreId.isNotBlank() && deal.storeId == managedStoreId) {
+            val blocked = SupabaseReservationResult(
+                isSuccess = false,
+                errorMessage = "O'z do'koningiz chegirmasini band qila olmaysiz."
+            )
+            _uiState.update { it.copy(snackbarMessage = blocked.errorMessage) }
+            onResult(blocked)
+            return
+        }
+
+        val normalizedPhone = normalizeUzPhoneNumber(buyerPhone)
         viewModelScope.launch {
             val currentStore = _uiState.value.stores.firstOrNull { it.id == deal.storeId }
             val res = SupabaseStoreService.reserveRealDeal(
                 deal = deal,
                 store = currentStore,
-                buyerPhone = buyerPhone,
+                buyerPhone = normalizedPhone,
                 quantity = quantity
             )
             if (res.isSuccess && res.reservation != null) {
                 val created = res.reservation
+                val updatedProfile = SupabaseAuthService.saveBuyerPhoneToLocalAndProfile(normalizedPhone)
                 _uiState.update { state ->
                     val updatedDeals = state.realDeals.mapNotNull { d ->
                         if (d.id == deal.id) {
@@ -656,10 +670,15 @@ class DokonTopViewModel(application: Application) : AndroidViewModel(application
                         else -> ""
                     }
                     state.copy(
+                        authProfile = updatedProfile ?: state.authProfile,
                         realDeals = updatedDeals,
-                        realDealReservations = listOf(created) + state.realDealReservations,
+                        realDealReservations = listOf(created) + state.realDealReservations.filterNot {
+                            it.reservationCode == created.reservationCode
+                        },
                         buyerReservations = if (state.authProfile != null) {
-                            listOf(created) + state.buyerReservations.filterNot { it.reservationCode == created.reservationCode }
+                            listOf(created) + state.buyerReservations.filterNot {
+                                it.reservationCode == created.reservationCode
+                            }
                         } else {
                             state.buyerReservations
                         },
@@ -1965,9 +1984,7 @@ class DokonTopViewModel(application: Application) : AndroidViewModel(application
             val synced = SupabaseAuthService.restoreAndSyncSession()
             _uiState.update { it.copy(authProfile = synced) }
             if (synced != null) {
-                if (synced.phone.isNotBlank()) {
-                    refreshBuyerReservations(silent = true)
-                }
+                refreshBuyerReservations(silent = true)
                 if (synced.isSeller && !synced.managedStoreId.isNullOrBlank()) {
                     refreshSellerBusinessData(silent = true)
                 }
@@ -1991,9 +2008,7 @@ class DokonTopViewModel(application: Application) : AndroidViewModel(application
                 )
             }
             if (result.isSuccess && result.profile != null) {
-                if (result.profile.phone.isNotBlank()) {
-                    refreshBuyerReservations(silent = true)
-                }
+                refreshBuyerReservations(silent = true)
                 if (result.profile.isSeller && !result.profile.managedStoreId.isNullOrBlank()) {
                     refreshSellerBusinessData(silent = true)
                 }
@@ -2072,25 +2087,93 @@ class DokonTopViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun getDefaultBuyerPhone(): String {
+        val state = _uiState.value
+        val profilePhone = normalizeUzPhoneNumber(state.authProfile?.phone.orEmpty())
+        if (profilePhone.filter { it.isDigit() }.length >= 7) return profilePhone
+        val cachedPhone = SupabaseAuthService.getLastBuyerPhone()
+        if (cachedPhone.filter { it.isDigit() }.length >= 7) return cachedPhone
+        val fromRes = state.buyerReservations.firstOrNull()?.buyerPhone
+            ?: state.realDealReservations.firstOrNull()?.buyerPhone
+        return normalizeUzPhoneNumber(fromRes.orEmpty())
+    }
+
     fun refreshBuyerReservations(silent: Boolean = false) {
-        val phone = _uiState.value.authProfile?.phone?.trim().orEmpty()
-        if (phone.length < 7) {
-            _uiState.update { it.copy(buyerReservations = emptyList(), isFetchingBuyerReservations = false) }
-            return
-        }
-        viewModelScope.launch {
-            _uiState.update { it.copy(isFetchingBuyerReservations = true) }
-            val fetched = SupabaseStoreService.fetchReservationsByBuyerPhone(phone)
+        val phone = getDefaultBuyerPhone()
+        if (phone.filter { it.isDigit() }.length < 7) {
             _uiState.update { state ->
                 state.copy(
                     isFetchingBuyerReservations = false,
-                    buyerReservations = fetched,
-                    snackbarMessage = if (!silent && fetched.isEmpty()) {
-                        "Hozircha faol bandlov topilmadi"
+                    snackbarMessage = if (!silent && state.buyerReservations.isEmpty()) {
+                        "Bandlovlarni yuklash uchun telefon raqami topilmadi"
                     } else {
                         state.snackbarMessage
                     }
                 )
+            }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isFetchingBuyerReservations = true) }
+            val result = SupabaseStoreService.fetchReservationsByBuyerPhone(phone)
+            _uiState.update { state ->
+                if (!result.isSuccess) {
+                    state.copy(
+                        isFetchingBuyerReservations = false,
+                        snackbarMessage = if (!silent) {
+                            result.errorMessage ?: "Bandlovlarni yangilab bo'lmadi."
+                        } else {
+                            state.snackbarMessage
+                        }
+                    )
+                } else {
+                    val storeNames = state.stores.associate { it.id to it.fullTitle }
+                    val enriched = result.reservations.map { res ->
+                        if (res.storeName.isBlank()) {
+                            res.copy(storeName = storeNames[res.storeId].orEmpty())
+                        } else {
+                            res
+                        }
+                    }
+                    state.copy(
+                        isFetchingBuyerReservations = false,
+                        buyerReservations = enriched,
+                        snackbarMessage = if (!silent && enriched.isEmpty()) {
+                            "Hozircha bandlov topilmadi"
+                        } else {
+                            state.snackbarMessage
+                        }
+                    )
+                }
+            }
+        }
+    }
+
+    fun completeBuyerReservation(reservation: RealDealReservation) {
+        if (reservation.id.isBlank()) return
+        viewModelScope.launch {
+            val (ok, err) = SupabaseStoreService.updateReservationStatus(reservation.id, "completed")
+            _uiState.update { state ->
+                if (ok) {
+                    state.copy(
+                        buyerReservations = state.buyerReservations.map { r ->
+                            if (r.id == reservation.id) r.copy(status = "completed") else r
+                        },
+                        realDealReservations = state.realDealReservations.map { r ->
+                            if (r.id == reservation.id || r.reservationCode == reservation.reservationCode) {
+                                r.copy(status = "completed")
+                            } else {
+                                r
+                            }
+                        },
+                        sellerStoreReservations = state.sellerStoreReservations.map { r ->
+                            if (r.id == reservation.id) r.copy(status = "completed") else r
+                        },
+                        snackbarMessage = "Mahsulot olindi deb belgilandi ✓"
+                    )
+                } else {
+                    state.copy(snackbarMessage = err ?: "Bandlov holatini yangilab bo'lmadi.")
+                }
             }
         }
     }
@@ -2165,7 +2248,7 @@ class DokonTopViewModel(application: Application) : AndroidViewModel(application
 
         viewModelScope.launch {
             _uiState.update { it.copy(isFetchingBusinessData = true) }
-            val (store, dealsResult, reservations) = coroutineScope {
+            val (store, dealsResult, reservationsResult) = coroutineScope {
                 val storeDeferred = async {
                     SupabaseStoreService.fetchStoreById(storeId)
                         ?: _uiState.value.stores.firstOrNull { it.id == storeId }
@@ -2180,21 +2263,23 @@ class DokonTopViewModel(application: Application) : AndroidViewModel(application
             val enrichedDeals = dealsResult.deals.map { d ->
                 if (d.storeName.isBlank() && resolvedStoreName.isNotBlank()) d.copy(storeName = resolvedStoreName) else d
             }
-            val enrichedReservations = reservations.map { r ->
+            val enrichedReservations = reservationsResult.reservations.map { r ->
                 if (r.storeName.isBlank() && resolvedStoreName.isNotBlank()) r.copy(storeName = resolvedStoreName) else r
             }
 
             _uiState.update { state ->
+                val errorNotice = when {
+                    silent -> null
+                    !dealsResult.isSuccess -> dealsResult.errorMessage ?: "Ma'lumotlarni yangilab bo'lmadi."
+                    !reservationsResult.isSuccess -> reservationsResult.errorMessage ?: "Bandlovlarni yangilab bo'lmadi."
+                    else -> null
+                }
                 state.copy(
                     isFetchingBusinessData = false,
                     managedStore = store ?: state.managedStore,
                     sellerStoreDeals = if (dealsResult.isSuccess) enrichedDeals else state.sellerStoreDeals,
-                    sellerStoreReservations = enrichedReservations,
-                    snackbarMessage = if (!silent && !dealsResult.isSuccess) {
-                        dealsResult.errorMessage ?: "Ma'lumotlarni yangilab bo'lmadi."
-                    } else {
-                        state.snackbarMessage
-                    }
+                    sellerStoreReservations = if (reservationsResult.isSuccess) enrichedReservations else state.sellerStoreReservations,
+                    snackbarMessage = errorNotice ?: state.snackbarMessage
                 )
             }
         }
@@ -2267,22 +2352,121 @@ class DokonTopViewModel(application: Application) : AndroidViewModel(application
 
     fun updateSellerReservationStatus(reservationId: String, newStatus: String) {
         if (reservationId.isBlank()) return
+        val target = _uiState.value.sellerStoreReservations.firstOrNull { it.id == reservationId }
         viewModelScope.launch {
-            val (ok, err) = SupabaseStoreService.updateReservationStatus(reservationId, newStatus)
+            val (ok, err) = if (newStatus == "cancelled" && target != null) {
+                SupabaseStoreService.cancelReservationAndRestoreQuantity(target)
+            } else {
+                SupabaseStoreService.updateReservationStatus(reservationId, newStatus)
+            }
             _uiState.update { state ->
                 if (ok) {
-                    val label = if (newStatus == "completed") "Bandlov topshirildi ✓" else "Bandlov bekor qilindi."
+                    val isCancelled = newStatus == "cancelled"
+                    val restoredDealId = if (isCancelled) target?.dealId else null
+                    val restoredQty = if (isCancelled) (target?.quantity ?: 0) else 0
+                    val updatedSellerDeals = if (!restoredDealId.isNullOrBlank() && restoredQty > 0) {
+                        state.sellerStoreDeals.map { d ->
+                            if (d.id == restoredDealId) d.copy(quantityLeft = d.quantityLeft + restoredQty) else d
+                        }
+                    } else {
+                        state.sellerStoreDeals
+                    }
+                    val updatedRealDeals = if (!restoredDealId.isNullOrBlank() && restoredQty > 0) {
+                        state.realDeals.map { d ->
+                            if (d.id == restoredDealId) d.copy(quantityLeft = d.quantityLeft + restoredQty) else d
+                        }
+                    } else {
+                        state.realDeals
+                    }
+                    val label = if (newStatus == "completed") {
+                        "Bandlov topshirildi ✓"
+                    } else {
+                        "Bandlov bekor qilindi va qoldiq qaytarildi."
+                    }
                     state.copy(
+                        sellerStoreDeals = updatedSellerDeals,
+                        realDeals = updatedRealDeals,
                         sellerStoreReservations = state.sellerStoreReservations.map { r ->
                             if (r.id == reservationId) r.copy(status = newStatus) else r
                         },
                         buyerReservations = state.buyerReservations.map { r ->
                             if (r.id == reservationId) r.copy(status = newStatus) else r
                         },
+                        realDealReservations = state.realDealReservations.map { r ->
+                            if (r.id == reservationId) r.copy(status = newStatus) else r
+                        },
                         snackbarMessage = label
                     )
                 } else {
                     state.copy(snackbarMessage = err ?: "Holatni yangilab bo'lmadi.")
+                }
+            }
+        }
+    }
+
+    fun bulkUpdateSellerReservationsStatus(reservationIds: Set<String>, newStatus: String) {
+        if (reservationIds.isEmpty()) return
+        val now = _uiState.value.nowEpochSec
+        val targets = _uiState.value.sellerStoreReservations.filter {
+            it.id in reservationIds && it.id.isNotBlank() && it.isActivePending(now)
+        }
+        if (targets.isEmpty()) return
+
+        viewModelScope.launch {
+            val succeededIds = mutableSetOf<String>()
+            val restoredQtyByDeal = mutableMapOf<String, Int>()
+            targets.forEach { res ->
+                val (ok, _) = if (newStatus == "cancelled") {
+                    SupabaseStoreService.cancelReservationAndRestoreQuantity(res)
+                } else {
+                    SupabaseStoreService.updateReservationStatus(res.id, newStatus)
+                }
+                if (ok) {
+                    succeededIds.add(res.id)
+                    if (newStatus == "cancelled" && res.dealId.isNotBlank() && res.quantity > 0) {
+                        restoredQtyByDeal[res.dealId] = (restoredQtyByDeal[res.dealId] ?: 0) + res.quantity
+                    }
+                }
+            }
+            _uiState.update { state ->
+                if (succeededIds.isEmpty()) {
+                    state.copy(snackbarMessage = "Tanlangan bandlovlarni yangilab bo'lmadi.")
+                } else {
+                    val updatedSellerDeals = if (restoredQtyByDeal.isNotEmpty()) {
+                        state.sellerStoreDeals.map { d ->
+                            val add = restoredQtyByDeal[d.id] ?: 0
+                            if (add > 0) d.copy(quantityLeft = d.quantityLeft + add) else d
+                        }
+                    } else {
+                        state.sellerStoreDeals
+                    }
+                    val updatedRealDeals = if (restoredQtyByDeal.isNotEmpty()) {
+                        state.realDeals.map { d ->
+                            val add = restoredQtyByDeal[d.id] ?: 0
+                            if (add > 0) d.copy(quantityLeft = d.quantityLeft + add) else d
+                        }
+                    } else {
+                        state.realDeals
+                    }
+                    val msg = if (newStatus == "completed") {
+                        "${succeededIds.size} ta bandlov topshirildi ✓"
+                    } else {
+                        "${succeededIds.size} ta bandlov bekor qilindi."
+                    }
+                    state.copy(
+                        sellerStoreDeals = updatedSellerDeals,
+                        realDeals = updatedRealDeals,
+                        sellerStoreReservations = state.sellerStoreReservations.map { r ->
+                            if (r.id in succeededIds) r.copy(status = newStatus) else r
+                        },
+                        buyerReservations = state.buyerReservations.map { r ->
+                            if (r.id in succeededIds) r.copy(status = newStatus) else r
+                        },
+                        realDealReservations = state.realDealReservations.map { r ->
+                            if (r.id in succeededIds) r.copy(status = newStatus) else r
+                        },
+                        snackbarMessage = msg
+                    )
                 }
             }
         }
@@ -2299,7 +2483,7 @@ class DokonTopViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             _uiState.update { it.copy(isRunningSellerAiRadar = true) }
 
-            val (store, dealsResult, reservations, signals) = coroutineScope {
+            val (store, dealsResult, reservationsResult, signals) = coroutineScope {
                 val storeDeferred = async {
                     state.managedStore
                         ?: SupabaseStoreService.fetchStoreById(storeId)
@@ -2332,10 +2516,15 @@ class DokonTopViewModel(application: Application) : AndroidViewModel(application
             )
 
             val freshDeals = if (dealsResult.isSuccess) dealsResult.deals else state.sellerStoreDeals
+            val freshReservations = if (reservationsResult.isSuccess) {
+                reservationsResult.reservations
+            } else {
+                state.sellerStoreReservations
+            }
             val report = GeminiAiService.analyzeSellerDemandRadar(
                 store = resolvedStore,
                 storeDeals = freshDeals,
-                storeReservations = reservations,
+                storeReservations = freshReservations,
                 recentSearchSignals = signals
             )
 
@@ -2344,7 +2533,7 @@ class DokonTopViewModel(application: Application) : AndroidViewModel(application
                     isRunningSellerAiRadar = false,
                     managedStore = resolvedStore,
                     sellerStoreDeals = freshDeals,
-                    sellerStoreReservations = reservations,
+                    sellerStoreReservations = freshReservations,
                     sellerAiRadarReport = report,
                     snackbarMessage = if (!report.isSuccess) {
                         report.errorMessage ?: "AI tahlilini yaratib bo'lmadi."

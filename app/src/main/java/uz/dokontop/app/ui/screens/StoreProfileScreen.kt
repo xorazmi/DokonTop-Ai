@@ -119,6 +119,9 @@ fun StoreProfileScreen(
     onReserveExpiryDeal: (dealId: String, quantity: Int) -> DealReservation?,
     onReportNoReceipt: (note: String) -> Unit,
     realDeals: List<RealDeal> = emptyList(),
+    managedStoreId: String? = null,
+    defaultBuyerPhone: String = "",
+    onManageOwnStore: (() -> Unit)? = null,
     onReserveRealDeal: (
         deal: RealDeal,
         buyerPhone: String,
@@ -629,11 +632,18 @@ fun StoreProfileScreen(
                     }
                 }
                 items(activeRealDeals, key = { it.id }) { deal ->
+                    val isOwnStoreDeal = !managedStoreId.isNullOrBlank() && deal.storeId == managedStoreId
                     Box(modifier = Modifier.padding(horizontal = 16.dp)) {
                         RealDealCard(
                             deal = deal,
                             storeNameOverride = metric.store.fullTitle,
-                            onReserveClick = { reservingRealDeal = deal }
+                            isOwnStoreDeal = isOwnStoreDeal,
+                            onManageOwnStoreClick = onManageOwnStore,
+                            onReserveClick = {
+                                if (!isOwnStoreDeal) {
+                                    reservingRealDeal = deal
+                                }
+                            }
                         )
                     }
                 }
@@ -1140,6 +1150,7 @@ fun StoreProfileScreen(
         RealDealReservationSheet(
             deal = freshDeal,
             storeDisplayName = metric.store.fullTitle,
+            initialBuyerPhone = defaultBuyerPhone,
             onDismiss = { reservingRealDeal = null },
             onSubmitReservation = onReserveRealDeal
         )

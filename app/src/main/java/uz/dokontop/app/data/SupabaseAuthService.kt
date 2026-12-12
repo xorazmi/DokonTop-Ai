@@ -32,6 +32,7 @@ object SupabaseAuthService {
     private const val KEY_EMAIL = "email"
     private const val KEY_FULL_NAME = "full_name"
     private const val KEY_PHONE = "phone"
+    private const val KEY_LAST_BUYER_PHONE = "last_buyer_phone"
     private const val KEY_ROLE = "role"
     private const val KEY_MANAGED_STORE_ID = "managed_store_id"
 
@@ -61,14 +62,62 @@ object SupabaseAuthService {
         val userId = sp.getString(KEY_USER_ID, null)?.takeIf { it.isNotBlank() } ?: return null
         currentAccessToken = token
         currentUserId = userId
+        val cachedPhone = normalizeUzPhoneNumber(sp.getString(KEY_PHONE, "").orEmpty())
+        val fallbackBuyerPhone = normalizeUzPhoneNumber(sp.getString(KEY_LAST_BUYER_PHONE, "").orEmpty())
         return UserProfile(
             userId = userId,
             email = sp.getString(KEY_EMAIL, "").orEmpty(),
             fullName = sp.getString(KEY_FULL_NAME, "").orEmpty(),
-            phone = sp.getString(KEY_PHONE, "").orEmpty(),
+            phone = cachedPhone.ifBlank { fallbackBuyerPhone },
             role = sp.getString(KEY_ROLE, "buyer").orEmpty().ifBlank { "buyer" },
             managedStoreId = sp.getString(KEY_MANAGED_STORE_ID, null)?.takeIf { it.isNotBlank() }
         )
+    }
+
+    fun getLastBuyerPhone(): String {
+        val sp = prefs ?: return ""
+        val fromProfile = normalizeUzPhoneNumber(sp.getString(KEY_PHONE, "").orEmpty())
+        if (fromProfile.length >= 10) return fromProfile
+        return normalizeUzPhoneNumber(sp.getString(KEY_LAST_BUYER_PHONE, "").orEmpty())
+    }
+
+    suspend fun saveBuyerPhoneToLocalAndProfile(rawPhone: String): UserProfile? = withContext(Dispatchers.IO) {
+        val normalized = normalizeUzPhoneNumber(rawPhone)
+        if (normalized.filter { it.isDigit() }.length < 7) return@withContext getCachedProfile()
+
+        prefs?.edit()?.putString(KEY_LAST_BUYER_PHONE, normalized)?.apply()
+
+        val current = getCachedProfile() ?: return@withContext null
+        val currentNormalized = normalizeUzPhoneNumber(current.phone)
+        if (currentNormalized.filter { it.isDigit() }.length >= 7) {
+            return@withContext if (current.phone != currentNormalized) {
+                val fixed = current.copy(phone = currentNormalized)
+                prefs?.edit()?.putString(KEY_PHONE, currentNormalized)?.apply()
+                fixed
+            } else {
+                current
+            }
+        }
+
+        val updated = current.copy(phone = normalized)
+        prefs?.edit()?.putString(KEY_PHONE, normalized)?.apply()
+
+        val creds = configuredCredentials()
+        val token = currentAccessToken
+        if (creds != null && !token.isNullOrBlank()) {
+            val (baseUrl, apiKey) = creds
+            val patched = patchUserProfileFields(
+                baseUrl = baseUrl,
+                apiKey = apiKey,
+                accessToken = token,
+                userId = current.userId,
+                fields = JSONObject().put("phone", normalized)
+            )
+            if (!patched) {
+                upsertUserProfile(baseUrl, apiKey, token, updated)
+            }
+        }
+        updated
     }
 
     private fun configuredCredentials(): Pair<String, String>? {
@@ -94,7 +143,7 @@ object SupabaseAuthService {
             )
 
         val cleanName = fullName.trim()
-        val cleanPhone = phone.trim()
+        val cleanPhone = normalizeUzPhoneNumber(phone)
         val cleanEmail = email.trim().lowercase()
         val cleanRole = if (role.equals("seller", ignoreCase = true)) "seller" else "buyer"
 
@@ -261,10 +310,13 @@ object SupabaseAuthService {
 
         val fresh = fetchUserProfile(baseUrl, apiKey, token, cached.userId)
         if (fresh != null) {
+            val localFallbackPhone = getLastBuyerPhone()
             val merged = fresh.copy(
                 email = fresh.email.ifBlank { cached.email },
                 fullName = fresh.fullName.ifBlank { cached.fullName },
-                phone = fresh.phone.ifBlank { cached.phone }
+                phone = normalizeUzPhoneNumber(fresh.phone)
+                    .ifBlank { normalizeUzPhoneNumber(cached.phone) }
+                    .ifBlank { localFallbackPhone }
             )
             saveSession(token, prefs?.getString(KEY_REFRESH_TOKEN, null), merged)
             return@withContext merged
@@ -378,13 +430,17 @@ object SupabaseAuthService {
     private fun saveSession(accessToken: String, refreshToken: String?, profile: UserProfile) {
         currentAccessToken = accessToken
         currentUserId = profile.userId
+        val normalizedPhone = normalizeUzPhoneNumber(profile.phone)
         prefs?.edit()?.apply {
             putString(KEY_ACCESS_TOKEN, accessToken)
             if (!refreshToken.isNullOrBlank()) putString(KEY_REFRESH_TOKEN, refreshToken)
             putString(KEY_USER_ID, profile.userId)
             putString(KEY_EMAIL, profile.email)
             putString(KEY_FULL_NAME, profile.fullName)
-            putString(KEY_PHONE, profile.phone)
+            putString(KEY_PHONE, normalizedPhone)
+            if (normalizedPhone.length >= 10) {
+                putString(KEY_LAST_BUYER_PHONE, normalizedPhone)
+            }
             putString(KEY_ROLE, profile.role)
             if (profile.managedStoreId != null) {
                 putString(KEY_MANAGED_STORE_ID, profile.managedStoreId)
@@ -628,7 +684,7 @@ object SupabaseAuthService {
             userId = id,
             email = obj.optCleanString("email") ?: fallbackEmail,
             fullName = obj.optCleanString("full_name") ?: obj.optCleanString("name").orEmpty(),
-            phone = obj.optCleanString("phone").orEmpty(),
+            phone = normalizeUzPhoneNumber(obj.optCleanString("phone").orEmpty()),
             role = obj.optCleanString("role")?.lowercase()?.takeIf { it == "seller" || it == "buyer" } ?: "buyer",
             managedStoreId = obj.optCleanString("managed_store_id")
         )

@@ -1,18 +1,28 @@
 package uz.dokontop.app.ui.screens
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -31,16 +41,22 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ConfirmationNumber
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.LocalOffer
 import androidx.compose.material.icons.rounded.Phone
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Send
 import androidx.compose.material.icons.rounded.Storefront
 import androidx.compose.material.icons.rounded.TrendingUp
 import androidx.compose.material.icons.rounded.Verified
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -51,6 +67,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -58,25 +75,31 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 import uz.dokontop.app.data.RealDeal
 import uz.dokontop.app.data.RealDealReservation
 import uz.dokontop.app.data.SellerAiRadarReport
 import uz.dokontop.app.data.Store
 import uz.dokontop.app.data.UserProfile
+import uz.dokontop.app.data.formatCountdownHms
 import uz.dokontop.app.ui.components.CrispCard
 import uz.dokontop.app.ui.theme.DokonColors
 import uz.dokontop.app.ui.theme.formatSom
+import kotlin.math.roundToInt
 
 private enum class BusinessSegment(val labelUz: String, val tag: String) {
     DEALS("Chegirmalarim", "business_tab_deals"),
@@ -96,6 +119,7 @@ fun RealBusinessDashboardScreen(
     isSavingSellerDeal: Boolean,
     isRunningSellerAiRadar: Boolean,
     sellerAiRadarReport: SellerAiRadarReport?,
+    nowEpochSec: Long,
     onSearchApprovedStores: (query: String, onResult: (List<Store>) -> Unit) -> Unit,
     onLinkStore: (
         store: Store,
@@ -115,6 +139,7 @@ fun RealBusinessDashboardScreen(
     ) -> Unit,
     onDeactivateDeal: (dealId: String) -> Unit,
     onUpdateReservationStatus: (reservationId: String, newStatus: String) -> Unit,
+    onBulkUpdateReservationStatus: (reservationIds: Set<String>, newStatus: String) -> Unit,
     onRunAiRadar: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -147,10 +172,12 @@ fun RealBusinessDashboardScreen(
                 isSavingSellerDeal = isSavingSellerDeal,
                 isRunningSellerAiRadar = isRunningSellerAiRadar,
                 sellerAiRadarReport = sellerAiRadarReport,
+                nowEpochSec = nowEpochSec,
                 onRefreshBusinessData = onRefreshBusinessData,
                 onCreateDeal = onCreateDeal,
                 onDeactivateDeal = onDeactivateDeal,
                 onUpdateReservationStatus = onUpdateReservationStatus,
+                onBulkUpdateReservationStatus = onBulkUpdateReservationStatus,
                 onRunAiRadar = onRunAiRadar
             )
         }
@@ -534,6 +561,7 @@ private fun LinkedBusinessWorkspace(
     isSavingSellerDeal: Boolean,
     isRunningSellerAiRadar: Boolean,
     sellerAiRadarReport: SellerAiRadarReport?,
+    nowEpochSec: Long,
     onRefreshBusinessData: () -> Unit,
     onCreateDeal: (
         title: String,
@@ -546,10 +574,40 @@ private fun LinkedBusinessWorkspace(
     ) -> Unit,
     onDeactivateDeal: (dealId: String) -> Unit,
     onUpdateReservationStatus: (reservationId: String, newStatus: String) -> Unit,
+    onBulkUpdateReservationStatus: (reservationIds: Set<String>, newStatus: String) -> Unit,
     onRunAiRadar: () -> Unit
 ) {
     var selectedSegment by remember { mutableStateOf(BusinessSegment.DEALS) }
     var showCreateDealSheet by remember { mutableStateOf(false) }
+    var isMultiSelectMode by remember { mutableStateOf(false) }
+    var selectedReservationIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var showBulkConfirmDialog by remember { mutableStateOf(false) }
+    var isArchiveExpanded by remember { mutableStateOf(true) }
+
+    val activePendingReservations = remember(sellerStoreReservations, nowEpochSec) {
+        sellerStoreReservations.filter { it.isActivePending(nowEpochSec) }
+    }
+    val archivedReservations = remember(sellerStoreReservations, nowEpochSec) {
+        sellerStoreReservations.filterNot { it.isActivePending(nowEpochSec) }
+    }
+    val selectableActiveIds = remember(activePendingReservations) {
+        activePendingReservations.mapNotNull { it.id.takeIf(String::isNotBlank) }.toSet()
+    }
+
+    LaunchedEffect(selectableActiveIds, selectedSegment) {
+        if (selectedSegment != BusinessSegment.RESERVATIONS || selectableActiveIds.isEmpty()) {
+            isMultiSelectMode = false
+            selectedReservationIds = emptySet()
+        } else {
+            val pruned = selectedReservationIds.intersect(selectableActiveIds)
+            if (pruned != selectedReservationIds) {
+                selectedReservationIds = pruned
+            }
+            if (isMultiSelectMode && pruned.isEmpty()) {
+                isMultiSelectMode = false
+            }
+        }
+    }
 
     LazyColumn(
         modifier = Modifier
@@ -728,12 +786,232 @@ private fun LinkedBusinessWorkspace(
                         )
                     }
                 } else {
-                    items(sellerStoreReservations, key = { it.id.ifBlank { it.reservationCode } }) { res ->
-                        SellerReservationCard(
-                            reservation = res,
-                            onMarkCompleted = { onUpdateReservationStatus(res.id, "completed") },
-                            onMarkCancelled = { onUpdateReservationStatus(res.id, "cancelled") }
-                        )
+                    if (isMultiSelectMode) {
+                        item {
+                            val allSelected = selectableActiveIds.isNotEmpty() &&
+                                selectedReservationIds.size == selectableActiveIds.size
+                            Surface(
+                                shape = RoundedCornerShape(18.dp),
+                                color = DokonColors.JetBlack,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("business_multiselect_toolbar")
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = "${selectedReservationIds.size} ta tanlandi",
+                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                            color = Color.White
+                                        )
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            TextButton(
+                                                onClick = {
+                                                    selectedReservationIds = if (allSelected) {
+                                                        emptySet()
+                                                    } else {
+                                                        selectableActiveIds
+                                                    }
+                                                },
+                                                modifier = Modifier.testTag("business_select_all_res")
+                                            ) {
+                                                Text(
+                                                    text = if (allSelected) "Tozalash" else "Barchasini tanlash",
+                                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                                    color = DokonColors.SoftCoral
+                                                )
+                                            }
+                                            IconButton(
+                                                onClick = {
+                                                    isMultiSelectMode = false
+                                                    selectedReservationIds = emptySet()
+                                                },
+                                                modifier = Modifier
+                                                    .size(40.dp)
+                                                    .testTag("business_exit_multiselect")
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Close,
+                                                    contentDescription = "Tanlashni yopish",
+                                                    tint = Color.White,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    Button(
+                                        onClick = { showBulkConfirmDialog = true },
+                                        enabled = selectedReservationIds.isNotEmpty(),
+                                        shape = RoundedCornerShape(12.dp),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = DokonColors.QualityGreenDark,
+                                            contentColor = Color.White
+                                        ),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(48.dp)
+                                            .testTag("business_bulk_complete_res")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Check,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = "Tanlanganlarni topshirildi qilish (${selectedReservationIds.size})",
+                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Active pending queue header
+                    item {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 2.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Faol navbat (${activePendingReservations.size})",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                color = DokonColors.TextPrimary
+                            )
+                            if (!isMultiSelectMode && activePendingReservations.isNotEmpty()) {
+                                Text(
+                                    text = "Suring · Uzoq bosib tanlang",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = DokonColors.TextSecondary
+                                )
+                            }
+                        }
+                    }
+
+                    if (activePendingReservations.isEmpty()) {
+                        item {
+                            CrispCard(
+                                modifier = Modifier.fillMaxWidth(),
+                                cornerRadius = 16.dp
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.CheckCircle,
+                                        contentDescription = null,
+                                        tint = DokonColors.QualityGreenDark,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Text(
+                                        text = "Faol kutilayotgan bandlov yo'q — navbat toza",
+                                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                                        color = DokonColors.TextSecondary
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        items(
+                            activePendingReservations,
+                            key = { "active_${it.id.ifBlank { it.reservationCode }}" }
+                        ) { res ->
+                            val isSelected = res.id.isNotBlank() && res.id in selectedReservationIds
+                            SwipeableSellerReservationCard(
+                                reservation = res,
+                                nowEpochSec = nowEpochSec,
+                                isMultiSelectMode = isMultiSelectMode,
+                                isSelected = isSelected,
+                                onToggleSelect = {
+                                    if (res.id.isNotBlank()) {
+                                        selectedReservationIds = if (res.id in selectedReservationIds) {
+                                            selectedReservationIds - res.id
+                                        } else {
+                                            selectedReservationIds + res.id
+                                        }
+                                    }
+                                },
+                                onEnterMultiSelect = {
+                                    if (res.id.isNotBlank()) {
+                                        isMultiSelectMode = true
+                                        selectedReservationIds = selectedReservationIds + res.id
+                                    }
+                                },
+                                onMarkCompleted = { onUpdateReservationStatus(res.id, "completed") },
+                                onMarkCancelled = { onUpdateReservationStatus(res.id, "cancelled") }
+                            )
+                        }
+                    }
+
+                    // Compact History / Archive section
+                    if (archivedReservations.isNotEmpty()) {
+                        item {
+                            Surface(
+                                onClick = { isArchiveExpanded = !isArchiveExpanded },
+                                shape = RoundedCornerShape(14.dp),
+                                color = DokonColors.SubtleSurface,
+                                border = BorderStroke(1.dp, DokonColors.CardBorder),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 6.dp)
+                                    .testTag("business_archive_toggle")
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "Tarix / Arxiv (${archivedReservations.size})",
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                        color = DokonColors.TextSecondary
+                                    )
+                                    Icon(
+                                        imageVector = if (isArchiveExpanded) {
+                                            Icons.Rounded.KeyboardArrowUp
+                                        } else {
+                                            Icons.Rounded.KeyboardArrowDown
+                                        },
+                                        contentDescription = if (isArchiveExpanded) "Yashirish" else "Ko'rsatish",
+                                        tint = DokonColors.TextSecondary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        if (isArchiveExpanded) {
+                            items(
+                                archivedReservations,
+                                key = { "archive_${it.id.ifBlank { it.reservationCode }}" }
+                            ) { res ->
+                                ArchivedSellerReservationCard(
+                                    reservation = res,
+                                    nowEpochSec = nowEpochSec
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -966,6 +1244,62 @@ private fun LinkedBusinessWorkspace(
             }
         )
     }
+
+    if (showBulkConfirmDialog) {
+        val count = selectedReservationIds.size
+        AlertDialog(
+            onDismissRequest = { showBulkConfirmDialog = false },
+            containerColor = DokonColors.CardSurface,
+            title = {
+                Text(
+                    text = "Tanlanganlarni topshirildi qilish",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                    color = DokonColors.TextPrimary
+                )
+            },
+            text = {
+                Text(
+                    text = "$count ta faol bandlovni topshirildi deb belgilaysizmi?",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = DokonColors.TextSecondary
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val idsToComplete = selectedReservationIds
+                        showBulkConfirmDialog = false
+                        isMultiSelectMode = false
+                        selectedReservationIds = emptySet()
+                        onBulkUpdateReservationStatus(idsToComplete, "completed")
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = DokonColors.QualityGreenDark,
+                        contentColor = Color.White
+                    ),
+                    modifier = Modifier.testTag("business_bulk_confirm_ok")
+                ) {
+                    Text(
+                        text = "Tasdiqlash ✓",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showBulkConfirmDialog = false },
+                    modifier = Modifier.testTag("business_bulk_confirm_cancel")
+                ) {
+                    Text(
+                        text = "Bekor qilish",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                        color = DokonColors.TextSecondary
+                    )
+                }
+            }
+        )
+    }
 }
 
 @Composable
@@ -1079,43 +1413,358 @@ private fun SellerDealCard(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun SellerReservationCard(
+private fun SwipeableSellerReservationCard(
     reservation: RealDealReservation,
+    nowEpochSec: Long,
+    isMultiSelectMode: Boolean,
+    isSelected: Boolean,
+    onToggleSelect: () -> Unit,
+    onEnterMultiSelect: () -> Unit,
     onMarkCompleted: () -> Unit,
     onMarkCancelled: () -> Unit
 ) {
-    val isPending = reservation.status.equals("pending", ignoreCase = true)
-    val (statusLabel, statusBg, statusFg) = when (reservation.status.lowercase()) {
+    val density = LocalDensity.current
+    val maxRevealPx = remember(density) { with(density) { 164.dp.toPx() } }
+    val offsetX = remember(reservation.id) { Animatable(0f) }
+    val scope = rememberCoroutineScope()
+    val remainingSec = reservation.remainingValiditySeconds(nowEpochSec)
+
+    LaunchedEffect(isMultiSelectMode) {
+        if (isMultiSelectMode && offsetX.value != 0f) {
+            offsetX.animateTo(0f, tween(180))
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(IntrinsicSize.Min)
+            .clip(RoundedCornerShape(18.dp))
+    ) {
+        // Right-side swipe-to-action tray revealed on swipe left
+        if (!isMultiSelectMode && reservation.id.isNotBlank()) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .fillMaxHeight()
+                    .width(164.dp)
+                    .padding(start = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    onClick = {
+                        scope.launch { offsetX.animateTo(0f, tween(150)) }
+                        onMarkCompleted()
+                    },
+                    shape = RoundedCornerShape(14.dp),
+                    color = DokonColors.QualityGreenDark,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .testTag("business_swipe_complete_${reservation.id}")
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                        modifier = Modifier.padding(horizontal = 4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Check,
+                            contentDescription = "Topshirildi",
+                            tint = Color.White,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "Topshirildi",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = Color.White,
+                            maxLines = 1
+                        )
+                    }
+                }
+
+                Surface(
+                    onClick = {
+                        scope.launch { offsetX.animateTo(0f, tween(150)) }
+                        onMarkCancelled()
+                    },
+                    shape = RoundedCornerShape(14.dp),
+                    color = DokonColors.DangerRed,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .testTag("business_swipe_cancel_${reservation.id}")
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                        modifier = Modifier.padding(horizontal = 4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Bekor qilish",
+                            tint = Color.White,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "Bekor",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = Color.White,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+        }
+
+        // Foreground reservation card with horizontal swipe + long-press multi-select
+        Surface(
+            shape = RoundedCornerShape(18.dp),
+            color = if (isSelected) DokonColors.SoftRoseTint else DokonColors.CardSurface,
+            border = BorderStroke(
+                width = if (isSelected) 1.5.dp else 1.dp,
+                color = if (isSelected) DokonColors.BrandRose else DokonColors.CardBorder
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .offset { IntOffset(offsetX.value.roundToInt(), 0) }
+                .then(
+                    if (!isMultiSelectMode && reservation.id.isNotBlank()) {
+                        Modifier.draggable(
+                            orientation = Orientation.Horizontal,
+                            state = rememberDraggableState { delta ->
+                                val next = (offsetX.value + delta).coerceIn(-maxRevealPx, 0f)
+                                scope.launch { offsetX.snapTo(next) }
+                            },
+                            onDragStopped = {
+                                val target = if (offsetX.value < -maxRevealPx * 0.4f) -maxRevealPx else 0f
+                                scope.launch { offsetX.animateTo(target, tween(180)) }
+                            }
+                        )
+                    } else {
+                        Modifier
+                    }
+                )
+                .combinedClickable(
+                    onClick = {
+                        when {
+                            isMultiSelectMode -> onToggleSelect()
+                            offsetX.value < -10f -> scope.launch { offsetX.animateTo(0f, tween(160)) }
+                        }
+                    },
+                    onLongClick = {
+                        scope.launch { offsetX.animateTo(0f, tween(140)) }
+                        onEnterMultiSelect()
+                    }
+                )
+                .testTag("business_res_card_${reservation.id.ifBlank { reservation.reservationCode }}")
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (isMultiSelectMode) {
+                            Checkbox(
+                                checked = isSelected,
+                                onCheckedChange = { onToggleSelect() },
+                                colors = CheckboxDefaults.colors(
+                                    checkedColor = DokonColors.BrandRose,
+                                    uncheckedColor = DokonColors.TextSecondary,
+                                    checkmarkColor = Color.White
+                                ),
+                                modifier = Modifier
+                                    .size(24.dp)
+                                    .testTag("business_res_checkbox_${reservation.id}")
+                            )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = DokonColors.JetBlack
+                        ) {
+                            Text(
+                                text = reservation.reservationCode,
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
+                                color = Color.White,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                            )
+                        }
+                    }
+                    Surface(
+                        shape = CircleShape,
+                        color = DokonColors.WarningAmberSoft
+                    ) {
+                        Text(
+                            text = "Kutilmoqda",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = DokonColors.WarningAmberDark,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        )
+                    }
+                }
+
+                Text(
+                    text = reservation.dealTitle,
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    color = DokonColors.TextPrimary
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Phone,
+                            contentDescription = null,
+                            tint = DokonColors.TextSecondary,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text(
+                            text = reservation.buyerPhone.ifBlank { "Telefon ko'rsatilmagan" },
+                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                            color = DokonColors.TextSecondary
+                        )
+                    }
+                    Text(
+                        text = "${reservation.quantity} ta · ${formatSom(reservation.totalPriceUzs)}",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                        color = DokonColors.TextPrimary
+                    )
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Schedule,
+                        contentDescription = null,
+                        tint = DokonColors.WarningAmberDark,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = "Qolgan vaqt: ${formatCountdownHms(remainingSec)}",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = DokonColors.WarningAmberDark
+                    )
+                }
+
+                if (!isMultiSelectMode && reservation.id.isNotBlank()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Button(
+                            onClick = onMarkCompleted,
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = DokonColors.QualityGreenDark,
+                                contentColor = Color.White
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("business_complete_res_${reservation.id}")
+                        ) {
+                            Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(17.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Topshirildi ✓",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                            )
+                        }
+
+                        OutlinedButton(
+                            onClick = onMarkCancelled,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, DokonColors.SoftRoseBorder),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("business_cancel_res_${reservation.id}")
+                        ) {
+                            Text(
+                                text = "Bekor qilish",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                color = DokonColors.DangerRed
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ArchivedSellerReservationCard(
+    reservation: RealDealReservation,
+    nowEpochSec: Long
+) {
+    val effectiveStatus = reservation.effectiveStatus(nowEpochSec)
+    val (statusLabel, statusBg, statusFg) = when (effectiveStatus) {
         "completed" -> Triple("Topshirildi ✓", DokonColors.QualityGreenSoft, DokonColors.QualityGreenDark)
         "cancelled" -> Triple("Bekor qilindi", DokonColors.DangerRedSoft, DokonColors.DangerRed)
-        else -> Triple("Kutilmoqda", DokonColors.WarningAmberSoft, DokonColors.WarningAmberDark)
+        else -> Triple("Muddati tugagan", DokonColors.SubtleSurface, DokonColors.TextSecondary)
     }
 
     CrispCard(
         modifier = Modifier.fillMaxWidth(),
-        cornerRadius = 18.dp
+        cornerRadius = 16.dp,
+        borderColor = DokonColors.CardBorder.copy(alpha = 0.7f)
     ) {
         Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = DokonColors.JetBlack
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
                 ) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = DokonColors.TextSecondary
+                    ) {
+                        Text(
+                            text = reservation.reservationCode,
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                            color = Color.White,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
                     Text(
-                        text = reservation.reservationCode,
-                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
-                        color = Color.White,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        text = reservation.dealTitle,
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                        color = DokonColors.TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
+                Spacer(modifier = Modifier.width(8.dp))
                 Surface(
                     shape = CircleShape,
                     color = statusBg
@@ -1124,86 +1773,26 @@ private fun SellerReservationCard(
                         text = statusLabel,
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                         color = statusFg,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                     )
                 }
             }
-
-            Text(
-                text = reservation.dealTitle,
-                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                color = DokonColors.TextPrimary
-            )
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Phone,
-                        contentDescription = null,
-                        tint = DokonColors.TextSecondary,
-                        modifier = Modifier.size(15.dp)
-                    )
-                    Text(
-                        text = reservation.buyerPhone.ifBlank { "Telefon ko'rsatilmagan" },
-                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-                        color = DokonColors.TextSecondary
-                    )
-                }
+                Text(
+                    text = reservation.buyerPhone.ifBlank { "Telefon ko'rsatilmagan" },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = DokonColors.TextSecondary
+                )
                 Text(
                     text = "${reservation.quantity} ta · ${formatSom(reservation.totalPriceUzs)}",
-                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                    color = DokonColors.TextPrimary
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = DokonColors.TextSecondary
                 )
-            }
-
-            if (isPending && reservation.id.isNotBlank()) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Button(
-                        onClick = onMarkCompleted,
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = DokonColors.QualityGreenDark,
-                            contentColor = Color.White
-                        ),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
-                            .testTag("business_complete_res_${reservation.id}")
-                    ) {
-                        Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(17.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "Topshirildi",
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
-                        )
-                    }
-
-                    OutlinedButton(
-                        onClick = onMarkCancelled,
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, DokonColors.SoftRoseBorder),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
-                            .testTag("business_cancel_res_${reservation.id}")
-                    ) {
-                        Text(
-                            text = "Bekor qilish",
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                            color = DokonColors.DangerRed
-                        )
-                    }
-                }
             }
         }
     }

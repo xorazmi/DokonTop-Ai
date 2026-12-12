@@ -90,6 +90,9 @@ fun RealDealsScreen(
         quantity: Int,
         onResult: (SupabaseReservationResult) -> Unit
     ) -> Unit,
+    managedStoreId: String? = null,
+    defaultBuyerPhone: String = "",
+    onManageOwnStore: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     var reservingDeal by remember { mutableStateOf<RealDeal?>(null) }
@@ -295,14 +298,21 @@ fun RealDealsScreen(
             } else {
                 items(activeDeals, key = { it.id }) { deal ->
                     val storeMetric = metricByStoreId[deal.storeId]
+                    val isOwnStoreDeal = !managedStoreId.isNullOrBlank() && deal.storeId == managedStoreId
                     RealDealCard(
                         deal = deal,
                         storeNameOverride = storeMetric?.store?.fullTitle,
                         distanceMeters = storeMetric?.distanceMeters,
+                        isOwnStoreDeal = isOwnStoreDeal,
+                        onManageOwnStoreClick = onManageOwnStore,
                         onStoreClick = if (storeMetric != null) {
                             { onOpenStore(deal.storeId) }
                         } else null,
-                        onReserveClick = { reservingDeal = deal }
+                        onReserveClick = {
+                            if (!isOwnStoreDeal) {
+                                reservingDeal = deal
+                            }
+                        }
                     )
                 }
             }
@@ -316,6 +326,7 @@ fun RealDealsScreen(
         RealDealReservationSheet(
             deal = freshDeal,
             storeDisplayName = storeTitle,
+            initialBuyerPhone = defaultBuyerPhone,
             onDismiss = { reservingDeal = null },
             onSubmitReservation = onReserveDeal
         )
@@ -334,6 +345,8 @@ fun RealDealCard(
     deal: RealDeal,
     storeNameOverride: String? = null,
     distanceMeters: Int? = null,
+    isOwnStoreDeal: Boolean = false,
+    onManageOwnStoreClick: (() -> Unit)? = null,
     onStoreClick: (() -> Unit)? = null,
     onReserveClick: () -> Unit,
     modifier: Modifier = Modifier
@@ -345,7 +358,12 @@ fun RealDealCard(
     CrispCard(
         cornerRadius = 20.dp,
         borderColor = DokonColors.CardBorder,
-        onClick = { if (!isSoldOut) onReserveClick() },
+        onClick = {
+            when {
+                isOwnStoreDeal -> onManageOwnStoreClick?.invoke()
+                !isSoldOut -> onReserveClick()
+            }
+        },
         modifier = modifier
             .fillMaxWidth()
             .testTag("real_deal_card_${deal.id}")
@@ -421,6 +439,13 @@ fun RealDealCard(
                             backgroundColor = DokonColors.QualityGreenSoft,
                             contentColor = DokonColors.QualityGreenDark
                         )
+                        if (isOwnStoreDeal) {
+                            StatusPill(
+                                text = "Sizning do'koningiz",
+                                backgroundColor = DokonColors.SubtleSurface,
+                                contentColor = DokonColors.TextSecondary
+                            )
+                        }
                     }
 
                     Text(
@@ -513,26 +538,75 @@ fun RealDealCard(
                     }
                 }
 
-                Button(
-                    onClick = onReserveClick,
-                    enabled = !isSoldOut,
-                    shape = CircleShape,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = DokonColors.JetBlack,
-                        contentColor = Color.White,
-                        disabledContainerColor = DokonColors.SubtleSurface,
-                        disabledContentColor = DokonColors.TextTertiary
-                    ),
-                    contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
-                    modifier = Modifier
-                        .height(42.dp)
-                        .testTag("real_deal_reserve_btn_${deal.id}")
-                ) {
-                    Text(
-                        text = if (isSoldOut) "Tugadi" else "Band qilish",
-                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                        maxLines = 1
-                    )
+                if (isOwnStoreDeal) {
+                    if (onManageOwnStoreClick != null) {
+                        OutlinedButton(
+                            onClick = onManageOwnStoreClick,
+                            shape = CircleShape,
+                            border = BorderStroke(1.dp, DokonColors.CardBorder),
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                            modifier = Modifier
+                                .height(42.dp)
+                                .testTag("real_deal_manage_own_btn_${deal.id}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Storefront,
+                                contentDescription = null,
+                                tint = DokonColors.TextPrimary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Boshqarish",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                color = DokonColors.TextPrimary,
+                                maxLines = 1
+                            )
+                        }
+                    } else {
+                        Surface(
+                            shape = CircleShape,
+                            color = DokonColors.SubtleSurface,
+                            border = BorderStroke(1.dp, DokonColors.CardBorder),
+                            modifier = Modifier
+                                .height(40.dp)
+                                .testTag("real_deal_own_store_badge_${deal.id}")
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.padding(horizontal = 14.dp)
+                            ) {
+                                Text(
+                                    text = "Sizning do'koningiz",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = DokonColors.TextSecondary,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    Button(
+                        onClick = onReserveClick,
+                        enabled = !isSoldOut,
+                        shape = CircleShape,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = DokonColors.JetBlack,
+                            contentColor = Color.White,
+                            disabledContainerColor = DokonColors.SubtleSurface,
+                            disabledContentColor = DokonColors.TextTertiary
+                        ),
+                        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
+                        modifier = Modifier
+                            .height(42.dp)
+                            .testTag("real_deal_reserve_btn_${deal.id}")
+                    ) {
+                        Text(
+                            text = if (isSoldOut) "Tugadi" else "Band qilish",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            maxLines = 1
+                        )
+                    }
                 }
             }
         }
@@ -544,6 +618,7 @@ fun RealDealCard(
 fun RealDealReservationSheet(
     deal: RealDeal,
     storeDisplayName: String,
+    initialBuyerPhone: String = "",
     onDismiss: () -> Unit,
     onSubmitReservation: (
         deal: RealDeal,
@@ -553,7 +628,9 @@ fun RealDealReservationSheet(
     ) -> Unit
 ) {
     var quantity by remember(deal.id) { mutableIntStateOf(1) }
-    var buyerPhone by remember(deal.id) { mutableStateOf("+998 ") }
+    var buyerPhone by remember(deal.id, initialBuyerPhone) {
+        mutableStateOf(initialBuyerPhone.trim().ifBlank { "+998 " })
+    }
     var isSubmitting by remember(deal.id) { mutableStateOf(false) }
     var errorMessage by remember(deal.id) { mutableStateOf<String?>(null) }
     var confirmedResult by remember(deal.id) { mutableStateOf<SupabaseReservationResult?>(null) }
