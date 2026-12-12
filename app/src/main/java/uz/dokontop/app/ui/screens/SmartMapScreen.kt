@@ -196,6 +196,25 @@ fun SmartMapScreen(
     var addStoreTargetLng by remember { mutableStateOf(uiState.userLng) }
     var cameraCenterLat by remember { mutableDoubleStateOf(uiState.searchCenterLat) }
     var cameraCenterLng by remember { mutableDoubleStateOf(uiState.searchCenterLng) }
+    var currentMapZoom by remember { mutableDoubleStateOf(15.0) }
+    val isCloseZoom = currentMapZoom >= 17.0
+    val clusterRadiusMeters = when {
+        currentMapZoom >= 17.0 -> 15f
+        currentMapZoom >= 15.5 -> 40f
+        currentMapZoom >= 14.0 -> 85f
+        else -> 160f
+    }
+    val compactAreaLabel = remember(uiState.searchCenterLabel, uiState.selectedDistrict) {
+        val raw = uiState.searchCenterLabel.ifBlank { uiState.selectedDistrict }
+            .removePrefix("Mening GPS · ")
+            .trim()
+        val parts = raw.split("·").map { it.trim() }.filter { it.isNotBlank() }
+        when {
+            parts.isEmpty() -> "Yaqin hudud"
+            parts.size >= 2 && parts[1].equals("Markaz", ignoreCase = true) -> parts[0]
+            else -> parts.first()
+        }
+    }
     val hasActiveMapFilters = uiState.selectedStoreTypes.isNotEmpty() ||
         uiState.activeMapLens != MapLens.QUALITY ||
         uiState.mapRadiusMeters != 1000 ||
@@ -319,6 +338,7 @@ fun SmartMapScreen(
             2000 -> 14.0
             else -> 12.8
         }
+        currentMapZoom = targetZoom
         mapView.controller.setZoom(targetZoom)
         mapView.controller.animateTo(GeoPoint(uiState.searchCenterLat, uiState.searchCenterLng))
     }
@@ -438,25 +458,38 @@ fun SmartMapScreen(
             ?: storeMetrics.firstOrNull { it.store.id == selectedId }
     }
 
-    val storeClusters = remember(filteredStores) {
+    val storeClusters = remember(
+        filteredStores,
+        clusterRadiusMeters,
+        uiState.selectedMapStoreId,
+        aiMatchByStoreId
+    ) {
         val visited = BooleanArray(filteredStores.size)
         val clusters = mutableListOf<List<StoreComputedMetrics>>()
         val distResult = FloatArray(1)
+
+        fun isPinnedIndividual(m: StoreComputedMetrics): Boolean =
+            m.store.id == uiState.selectedMapStoreId || aiMatchByStoreId.containsKey(m.store.id)
 
         for (i in filteredStores.indices) {
             if (visited[i]) continue
             visited[i] = true
             val anchor = filteredStores[i]
+            if (isPinnedIndividual(anchor)) {
+                clusters.add(listOf(anchor))
+                continue
+            }
             val group = mutableListOf(anchor)
             for (j in i + 1 until filteredStores.size) {
                 if (visited[j]) continue
                 val candidate = filteredStores[j]
+                if (isPinnedIndividual(candidate)) continue
                 android.location.Location.distanceBetween(
                     anchor.store.displayLat, anchor.store.displayLng,
                     candidate.store.displayLat, candidate.store.displayLng,
                     distResult
                 )
-                if (distResult[0] <= 15f) {
+                if (distResult[0] <= clusterRadiusMeters) {
                     visited[j] = true
                     group.add(candidate)
                 }
@@ -494,6 +527,7 @@ fun SmartMapScreen(
                             }
 
                             override fun onZoom(event: ZoomEvent?): Boolean {
+                                currentMapZoom = event?.zoomLevel ?: zoomLevelDouble
                                 val center = mapCenter
                                 if (center != null) {
                                     cameraCenterLat = center.latitude
@@ -565,6 +599,10 @@ fun SmartMapScreen(
                         mapView.overlays.add(centerMarker)
                     }
 
+                    val regularPinMarkers = mutableListOf<Marker>()
+                    val clusterMarkers = mutableListOf<Marker>()
+                    val highlightedPillMarkers = mutableListOf<Marker>()
+
                     storeClusters.forEach { cluster ->
                         val isCartMode = uiState.activeMapFilter == MapFilter.MENING_SAVATIM
                         val isDealMode = uiState.activeMapFilter == MapFilter.YAROQLI_CHEGIRMA
@@ -600,7 +638,7 @@ fun SmartMapScreen(
                                     true
                                 }
                             }
-                            mapView.overlays.add(clusterMarker)
+                            clusterMarkers.add(clusterMarker)
                         } else {
                             val metric = cluster.first()
                             val isSelected = metric.store.id == selectedMetric?.store?.id
@@ -613,15 +651,6 @@ fun SmartMapScreen(
                             val aiMatch = aiMatchByStoreId[metric.store.id]
                             val shortName = metric.store.name.take(13)
                             val lensVisual = resolveLensVisual(uiState.activeMapLens, metric, cheapestBasketPrice)
-
-                            val label = when {
-                                aiMatch != null -> "AI #${aiMatch.rank} · $shortName"
-                                hasAnyDeal && bestDiscountPct > 0 -> "-$bestDiscountPct% · $shortName"
-                                hasAnyDeal -> "Chegirma · $shortName"
-                                FeatureFlags.ENABLE_SMART_BASKET && isCartMode && metric.cartTotalUzs > 0 ->
-                                    "${formatShortSom(metric.cartTotalUzs)} · $shortName"
-                                else -> "${lensVisual.pinBadgeText} · $shortName"
-                            }
 
                             val markerTier = if (FeatureFlags.ENABLE_SMART_BASKET && isCartMode && metric.cartTotalUzs > 0) {
                                 when {
@@ -642,20 +671,41 @@ fun SmartMapScreen(
                                 })
 
                             val isDealHighlightPin = (isDealMode && hasAnyDeal) || (hasAnyDeal && bestDiscountPct > 0) || aiMatch != null
+                            val isNeutralPin = !isCartMode && !isDealHighlightPin && lensVisual.isNeutral
+
+                            // Show full text pill ONLY for selected store, AI-recommended store, or very close zoom (17+)
+                            val showFullLabelPill = isSelected || aiMatch != null || isCloseZoom
 
                             val marker = Marker(mapView).apply {
                                 position = GeoPoint(metric.store.displayLat, metric.store.displayLng)
                                 setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
                                 title = metric.store.fullTitle
-                                icon = createStorePillDrawable(
-                                    context = context,
-                                    label = label,
-                                    tier = markerTier,
-                                    hasNominationRing = hasNominationRing,
-                                    isSelected = isSelected,
-                                    isDealHighlight = isDealHighlightPin,
-                                    isNeutral = !isCartMode && !isDealHighlightPin && lensVisual.isNeutral
-                                )
+                                icon = if (showFullLabelPill) {
+                                    val label = when {
+                                        aiMatch != null -> "AI #${aiMatch.rank} · $shortName"
+                                        hasAnyDeal && bestDiscountPct > 0 -> "-$bestDiscountPct% · $shortName"
+                                        hasAnyDeal -> "Chegirma · $shortName"
+                                        FeatureFlags.ENABLE_SMART_BASKET && isCartMode && metric.cartTotalUzs > 0 ->
+                                            "${formatShortSom(metric.cartTotalUzs)} · $shortName"
+                                        else -> "${lensVisual.pinBadgeText} · $shortName"
+                                    }
+                                    createStorePillDrawable(
+                                        context = context,
+                                        label = label,
+                                        tier = markerTier,
+                                        hasNominationRing = hasNominationRing,
+                                        isSelected = isSelected,
+                                        isDealHighlight = isDealHighlightPin,
+                                        isNeutral = isNeutralPin
+                                    )
+                                } else {
+                                    createCompactStorePinDrawable(
+                                        context = context,
+                                        tier = markerTier,
+                                        isDealHighlight = isDealHighlightPin,
+                                        isNeutral = isNeutralPin
+                                    )
+                                }
                                 setOnMarkerClickListener { _, _ ->
                                     activeClusterStores = emptyList()
                                     onSelectStore(metric.store.id)
@@ -663,9 +713,17 @@ fun SmartMapScreen(
                                     true
                                 }
                             }
-                            mapView.overlays.add(marker)
+                            if (isSelected || aiMatch != null) {
+                                highlightedPillMarkers.add(marker)
+                            } else {
+                                regularPinMarkers.add(marker)
+                            }
                         }
                     }
+                    // Render order: compact pins -> cluster badges -> AI/selected full-label pills on top
+                    regularPinMarkers.forEach { mapView.overlays.add(it) }
+                    clusterMarkers.forEach { mapView.overlays.add(it) }
+                    highlightedPillMarkers.forEach { mapView.overlays.add(it) }
                     mapView.invalidate()
                 },
                 modifier = Modifier
@@ -685,7 +743,12 @@ fun SmartMapScreen(
                     .fillMaxSize()
                     .background(DokonColors.CanvasBackground)
                     .statusBarsPadding(),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 78.dp, bottom = 128.dp),
+                contentPadding = PaddingValues(
+                    start = 16.dp,
+                    end = 16.dp,
+                    top = if (uiState.aiSearchResult != null) 216.dp else 84.dp,
+                    bottom = 128.dp
+                ),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 if (filteredStores.isEmpty()) {
@@ -778,7 +841,7 @@ fun SmartMapScreen(
                     Box(modifier = Modifier.weight(1f)) {
                         if (searchQuery.isEmpty()) {
                             Text(
-                                text = "AI qidiruv yoki do'kon nomi...",
+                                text = "$compactAreaLabel · ${formatRadiusLabel(uiState.mapRadiusMeters)} — AI qidiruv...",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = DokonColors.TextTertiary,
                                 maxLines = 1,
@@ -912,7 +975,7 @@ fun SmartMapScreen(
                 }
             }
 
-            // Compact Floating "Shu hududda qidirish" Button OR Active Search Center Selector Pill
+            // Compact Floating "Shu hududda qidirish" Button (shown only when user pans map to a new area)
             if (!isListMode && hasPannedToNewArea) {
                 Surface(
                     onClick = {
@@ -957,48 +1020,6 @@ fun SmartMapScreen(
                             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                             color = DokonColors.TextPrimary,
                             maxLines = 1
-                        )
-                    }
-                }
-            } else {
-                Surface(
-                    onClick = { showFiltersSheet = true },
-                    shape = CircleShape,
-                    color = DokonColors.CardSurface.copy(alpha = 0.94f),
-                    shadowElevation = 4.dp,
-                    border = BorderStroke(1.dp, DokonColors.CardBorder.copy(alpha = 0.75f)),
-                    modifier = Modifier
-                        .align(Alignment.CenterHorizontally)
-                        .height(34.dp)
-                        .testTag("map_active_area_pill")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        Icon(
-                            imageVector = if (uiState.hasLiveGps && !uiState.isCustomSearchCenter) {
-                                Icons.Rounded.MyLocation
-                            } else {
-                                Icons.Rounded.LocationOn
-                            },
-                            contentDescription = "Qidiruv hududi",
-                            tint = DokonColors.BrandRose,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Text(
-                            text = "${uiState.searchCenterLabel.ifBlank { uiState.selectedDistrict }} · ${formatRadiusLabel(uiState.mapRadiusMeters)}",
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = DokonColors.TextPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Icon(
-                            imageVector = Icons.Rounded.KeyboardArrowDown,
-                            contentDescription = null,
-                            tint = DokonColors.TextSecondary,
-                            modifier = Modifier.size(16.dp)
                         )
                     }
                 }
@@ -2076,7 +2097,7 @@ private fun StoreListRowCard(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                } else {
+                } else if (!lensVisual.cardLabelText.equals(metric.store.storeType, ignoreCase = true)) {
                     Spacer(modifier = Modifier.height(4.dp))
                     StatusPill(
                         text = lensVisual.cardLabelText,
@@ -2286,6 +2307,105 @@ private fun createStorePillDrawable(
     val fm = textPaint.fontMetrics
     val textY = centerY - (fm.ascent + fm.descent) / 2f
     canvas.drawText(label, textX, textY, textPaint)
+
+    return BitmapDrawable(context.resources, bitmap)
+}
+
+private fun createCompactStorePinDrawable(
+    context: Context,
+    tier: StoreTier,
+    isDealHighlight: Boolean = false,
+    isNeutral: Boolean = false
+): BitmapDrawable {
+    val density = context.resources.displayMetrics.density
+    val circleRadius = (if (isDealHighlight) 11.5f else 9.5f) * density
+    val pointerH = 5.5f * density
+    val pad = 3.5f * density
+    val bmpW = ((circleRadius + pad) * 2).toInt()
+    val bmpH = (circleRadius * 2 + pointerH + pad * 2).toInt()
+    val bitmap = Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bitmap)
+
+    val cx = bmpW / 2f
+    val cy = pad + circleRadius
+
+    val fillHex = when {
+        isDealHighlight -> "#E11D48"
+        isNeutral -> "#475569"
+        tier == StoreTier.GREEN -> "#10B981"
+        tier == StoreTier.AMBER -> "#F59E0B"
+        else -> "#991B1B"
+    }
+
+    // Soft outer halo for crisp legibility over OSM map tiles
+    canvas.drawCircle(
+        cx,
+        cy,
+        circleRadius + 2.2f * density,
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = android.graphics.Color.parseColor("#2E18181B")
+        }
+    )
+
+    // Bottom pin pointer triangle
+    val pointerPath = android.graphics.Path().apply {
+        moveTo(cx - 4.8f * density, cy + circleRadius - 2f * density)
+        lineTo(cx + 4.8f * density, cy + circleRadius - 2f * density)
+        lineTo(cx, cy + circleRadius + pointerH)
+        close()
+    }
+    canvas.drawPath(
+        pointerPath,
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            color = android.graphics.Color.WHITE
+        }
+    )
+
+    // Crisp white outer ring
+    canvas.drawCircle(
+        cx,
+        cy,
+        circleRadius,
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            color = android.graphics.Color.WHITE
+        }
+    )
+
+    // Colored inner pin core
+    canvas.drawCircle(
+        cx,
+        cy,
+        circleRadius - 2.2f * density,
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            color = android.graphics.Color.parseColor(fillHex)
+        }
+    )
+
+    if (isDealHighlight) {
+        // Crisp white '%' glyph for deal pins
+        val pctPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textSize = 10.5f * density
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            color = android.graphics.Color.WHITE
+            textAlign = Paint.Align.CENTER
+        }
+        val fm = pctPaint.fontMetrics
+        canvas.drawText("%", cx, cy - (fm.ascent + fm.descent) / 2f, pctPaint)
+    } else {
+        // Clean white center dot
+        canvas.drawCircle(
+            cx,
+            cy,
+            3.0f * density,
+            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.FILL
+                color = android.graphics.Color.WHITE
+            }
+        )
+    }
 
     return BitmapDrawable(context.resources, bitmap)
 }

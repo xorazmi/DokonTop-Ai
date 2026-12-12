@@ -604,31 +604,33 @@ private fun LinkedBusinessWorkspace(
                     )
                 }
 
-                Spacer(modifier = Modifier.width(8.dp))
+                if (selectedSegment != BusinessSegment.AI_RADAR) {
+                    Spacer(modifier = Modifier.width(8.dp))
 
-                Surface(
-                    onClick = onRefreshBusinessData,
-                    shape = CircleShape,
-                    color = DokonColors.CardSurface,
-                    border = BorderStroke(1.dp, DokonColors.CardBorder),
-                    modifier = Modifier
-                        .size(48.dp)
-                        .testTag("business_refresh_button")
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        if (isFetchingBusinessData) {
-                            CircularProgressIndicator(
-                                strokeWidth = 2.dp,
-                                color = DokonColors.JetBlack,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        } else {
-                            Icon(
-                                imageVector = Icons.Rounded.Refresh,
-                                contentDescription = "Yangilash",
-                                tint = DokonColors.JetBlack,
-                                modifier = Modifier.size(20.dp)
-                            )
+                    Surface(
+                        onClick = onRefreshBusinessData,
+                        shape = CircleShape,
+                        color = DokonColors.CardSurface,
+                        border = BorderStroke(1.dp, DokonColors.CardBorder),
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("business_refresh_button")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            if (isFetchingBusinessData) {
+                                CircularProgressIndicator(
+                                    strokeWidth = 2.dp,
+                                    color = DokonColors.JetBlack,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.Refresh,
+                                    contentDescription = "Yangilash",
+                                    tint = DokonColors.JetBlack,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
                         }
                     }
                 }

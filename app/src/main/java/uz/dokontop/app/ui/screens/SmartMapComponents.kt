@@ -1027,17 +1027,31 @@ fun SmartMapBottomStoreCard(
     val hasRealDeals = activeRealDeals.isNotEmpty()
     val hasLegacyDeals = !hasRealDeals && activeDeals.isNotEmpty()
 
+    val hasRealRating = metric.effectiveQualityRating > 0.0 && metric.store.qualityVotesCount > 0
+    val distinctCardLabel = activeLensVisual.cardLabelText
+        .takeIf { it.isNotBlank() && !it.equals(metric.store.storeType, ignoreCase = true) }
+    val addressOrLandmark = metric.store.effectiveLandmarkNote.ifBlank { metric.store.address }.trim()
+
     val statusLineText = when {
         hasOverdue -> "${metric.overdueAlertsCount} ta ochiq shikoyat bor"
         FeatureFlags.ENABLE_SMART_BASKET && activeMapFilter == MapFilter.MENING_SAVATIM && metric.cartTotalUzs > 0 ->
-            "Savatingiz: ${formatSom(metric.cartTotalUzs)} · ${metric.store.storeType}"
+            if (hasRealRating) "Savatingiz: ${formatSom(metric.cartTotalUzs)} · ${metric.store.storeType}"
+            else "Savatingiz: ${formatSom(metric.cartTotalUzs)}"
         hasRealDeals -> {
             val pctTag = if (bestRealDiscount > 0) " (-$bestRealDiscount%)" else ""
-            "${metric.store.storeType} · ${activeRealDeals.size} ta faol chegirma$pctTag"
+            if (hasRealRating) "${metric.store.storeType} · ${activeRealDeals.size} ta faol chegirma$pctTag"
+            else "${activeRealDeals.size} ta faol chegirma$pctTag"
         }
-        hasLegacyDeals -> "${metric.store.storeType} · ${activeDeals.size} ta chegirma (-${activeDeals.maxOf { it.discountPercent }}%)"
-        metric.store.effectiveLandmarkNote.isNotBlank() -> metric.store.effectiveLandmarkNote
-        else -> "${metric.store.storeType} · ${activeLensVisual.cardLabelText}"
+        hasLegacyDeals -> {
+            val dealsText = "${activeDeals.size} ta chegirma (-${activeDeals.maxOf { it.discountPercent }}%)"
+            if (hasRealRating) "${metric.store.storeType} · $dealsText" else dealsText
+        }
+        addressOrLandmark.isNotBlank() -> addressOrLandmark
+        distinctCardLabel != null -> {
+            if (hasRealRating) "${metric.store.storeType} · $distinctCardLabel" else distinctCardLabel
+        }
+        hasRealRating -> metric.store.storeType
+        else -> ""
     }
     val statusLineColor = when {
         hasOverdue -> DokonColors.DangerRedDark
@@ -1142,15 +1156,17 @@ fun SmartMapBottomStoreCard(
                         }
                     }
 
-                    Text(
-                        text = statusLineText,
-                        style = MaterialTheme.typography.bodySmall.copy(
-                            fontWeight = if (hasOverdue || hasRealDeals || hasLegacyDeals) FontWeight.SemiBold else FontWeight.Normal
-                        ),
-                        color = statusLineColor,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    if (statusLineText.isNotBlank()) {
+                        Text(
+                            text = statusLineText,
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontWeight = if (hasOverdue || hasRealDeals || hasLegacyDeals) FontWeight.SemiBold else FontWeight.Normal
+                            ),
+                            color = statusLineColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
 
