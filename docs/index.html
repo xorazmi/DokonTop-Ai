@@ -1,0 +1,647 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>DokonTop AI</title>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <style>
+    :root {
+      --bg: #f6f7f9;
+      --card: #ffffff;
+      --text: #111827;
+      --muted: #6b7280;
+      --accent: #e11d48;
+      --dark: #111827;
+      --green: #059669;
+      --green-bg: #ecfdf5;
+      --border: #e5e7eb;
+    }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      padding-bottom: 88px;
+    }
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      background: rgba(246, 247, 249, 0.94);
+      backdrop-filter: blur(10px);
+      padding: 14px 16px 10px;
+    }
+    .head-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 10px;
+    }
+    .brand { font-size: 20px; font-weight: 800; letter-spacing: -0.3px; }
+    .brand span { color: var(--accent); }
+    .user-pill {
+      font-size: 12px;
+      color: var(--muted);
+      background: var(--card);
+      border: 1px solid var(--border);
+      padding: 5px 10px;
+      border-radius: 999px;
+    }
+    .search-box {
+      width: 100%;
+      padding: 11px 14px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--card);
+      font-size: 14px;
+      outline: none;
+    }
+    main { padding: 8px 16px 16px; }
+    .card {
+      background: var(--card);
+      border-radius: 18px;
+      padding: 14px;
+      margin-bottom: 12px;
+      border: 1px solid var(--border);
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.03);
+    }
+    .badges { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; }
+    .badge {
+      font-size: 12px;
+      font-weight: 700;
+      padding: 3px 9px;
+      border-radius: 999px;
+    }
+    .badge-red { background: var(--accent); color: #fff; }
+    .badge-green { background: var(--green-bg); color: var(--green); }
+    .badge-gray { background: #f3f4f6; color: #374151; }
+    .title { font-size: 16px; font-weight: 700; margin: 0 0 4px; }
+    .sub { font-size: 13px; color: var(--muted); margin: 0 0 10px; }
+    .price-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+    }
+    .price-new { font-size: 18px; font-weight: 800; color: var(--accent); }
+    .price-old { font-size: 13px; color: var(--muted); text-decoration: line-through; margin-left: 6px; }
+    .btn {
+      border: none;
+      border-radius: 999px;
+      padding: 10px 16px;
+      font-size: 14px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .btn-dark { background: var(--dark); color: #fff; }
+    .btn-accent { background: var(--accent); color: #fff; width: 100%; padding: 13px; }
+    .btn-outline { background: #fff; color: var(--text); border: 1px solid var(--border); }
+    .btn-green { background: var(--green); color: #fff; }
+    .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+    .empty {
+      text-align: center;
+      padding: 36px 16px;
+      color: var(--muted);
+      font-size: 14px;
+    }
+    .nav {
+      position: fixed;
+      bottom: 12px;
+      left: 12px;
+      right: 12px;
+      z-index: 30;
+      background: rgba(255, 255, 255, 0.96);
+      backdrop-filter: blur(12px);
+      border: 1px solid var(--border);
+      border-radius: 24px;
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      padding: 6px;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.08);
+    }
+    .nav button {
+      border: none;
+      background: transparent;
+      padding: 8px 4px;
+      border-radius: 16px;
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--muted);
+      cursor: pointer;
+    }
+    .nav button.active { background: #fff1f2; color: var(--accent); }
+    .modal-bg {
+      position: fixed;
+      inset: 0;
+      z-index: 50;
+      background: rgba(17, 24, 39, 0.48);
+      display: none;
+      align-items: flex-end;
+    }
+    .modal-bg.open { display: flex; }
+    .sheet {
+      width: 100%;
+      background: #fff;
+      border-radius: 24px 24px 0 0;
+      padding: 18px 16px 24px;
+      max-height: 88vh;
+      overflow-y: auto;
+    }
+    .sheet-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 12px;
+    }
+    .field { margin-bottom: 12px; }
+    .field label { display: block; font-size: 12px; font-weight: 700; color: var(--muted); margin-bottom: 5px; }
+    .field input {
+      width: 100%;
+      padding: 12px;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      font-size: 15px;
+    }
+    .stepper { display: flex; align-items: center; gap: 12px; }
+    .stepper button {
+      width: 38px;
+      height: 38px;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      background: #f9fafb;
+      font-size: 18px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .code-box {
+      background: var(--dark);
+      color: #fff;
+      border-radius: 18px;
+      padding: 18px;
+      text-align: center;
+      margin: 14px 0;
+    }
+    .code-big { font-size: 30px; font-weight: 800; letter-spacing: 1px; margin: 6px 0; }
+    .err { color: #dc2626; font-size: 13px; font-weight: 600; margin: 8px 0; }
+    .ok { color: var(--green); font-size: 13px; font-weight: 600; margin: 8px 0; }
+    .row-actions { display: flex; gap: 8px; margin-top: 10px; }
+    .row-actions .btn { flex: 1; padding: 9px 10px; font-size: 13px; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="head-row">
+      <div class="brand">Dokon<span>Top</span> AI</div>
+      <div class="user-pill" id="userLabel">Telegram Mini App</div>
+    </div>
+    <input class="search-box" id="searchInput" type="search" placeholder="Mahsulot yoki do'kon qidirish..." oninput="renderCurrentTab()" />
+  </header>
+
+  <main id="appContent">
+    <div class="empty">Yuklanmoqda...</div>
+  </main>
+
+  <nav class="nav">
+    <button class="active" id="tab-deals" onclick="switchTab('deals')">Chegirmalar</button>
+    <button id="tab-stores" onclick="switchTab('stores')">Do'konlar</button>
+    <button id="tab-bookings" onclick="switchTab('bookings')">Bandlovlarim</button>
+    <button id="tab-business" onclick="switchTab('business')">Biznes</button>
+  </nav>
+
+  <!-- Band qilish oynasi -->
+  <div class="modal-bg" id="bookingModal" onclick="if(event.target===this) closeModal('bookingModal')">
+    <div class="sheet">
+      <div class="sheet-head">
+        <strong style="font-size:17px;">Chegirmani band qilish</strong>
+        <button class="btn btn-outline" style="padding:6px 12px;" onclick="closeModal('bookingModal')">✕</button>
+      </div>
+      <div id="bookingSummary" class="card" style="background:#f9fafb;"></div>
+      <div class="field">
+        <label>Miqdor</label>
+        <div class="stepper">
+          <button onclick="changeQty(-1)">−</button>
+          <strong id="qtyVal" style="font-size:18px;min-width:28px;text-align:center;">1</strong>
+          <button onclick="changeQty(1)">+</button>
+          <span id="qtyMax" class="sub" style="margin:0;"></span>
+        </div>
+      </div>
+      <div class="field">
+        <label>Telefon raqamingiz *</label>
+        <input id="buyerPhone" type="tel" placeholder="+998901234567" />
+      </div>
+      <div id="bookingTotal" style="font-weight:800;font-size:16px;margin-bottom:10px;"></div>
+      <div id="bookingErr" class="err"></div>
+      <button class="btn btn-accent" id="confirmBookBtn" onclick="submitReservation()">Band qilish</button>
+    </div>
+  </div>
+
+  <!-- DT-kod tasdiq oynasi -->
+  <div class="modal-bg" id="codeModal" onclick="if(event.target===this) closeModal('codeModal')">
+    <div class="sheet" style="text-align:center;">
+      <div style="font-size:36px;">✅</div>
+      <h3 style="margin:6px 0 4px;">Bandlov tasdiqlandi!</h3>
+      <div class="sub">Do'kon egasiga Telegram orqali xabar yuborildi.</div>
+      <div class="code-box">
+        <div style="font-size:11px;opacity:0.75;">BANDLOV KODI</div>
+        <div class="code-big" id="resCodeText">DT-0000</div>
+        <div style="font-size:13px;opacity:0.9;" id="resMetaText"></div>
+      </div>
+      <button class="btn btn-accent" onclick="closeModal('codeModal')">Tushunarli</button>
+    </div>
+  </div>
+
+  <script>
+    const SUPABASE_URL = 'https://alhlgcmdmrosxirsnxta.supabase.co';
+    const SUPABASE_ANON_KEY = 'sb_publishable_vihflJpvOepfTzCn0jeAZw_ZjtqGvyb';
+    const sb = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
+    const tg = window.Telegram?.WebApp;
+    if (tg) {
+      tg.ready();
+      tg.expand();
+      const u = tg.initDataUnsafe?.user;
+      if (u?.first_name) {
+        document.getElementById('userLabel').textContent = u.first_name;
+      }
+    }
+
+    let currentTab = 'deals';
+    let dealsCache = [];
+    let storesCache = [];
+    let activeDeal = null;
+    let bookingQty = 1;
+
+    function esc(s) {
+      return String(s ?? '').replace(/[&<>"']/g, m => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+      }[m]));
+    }
+
+    function fmtUzs(n) {
+      return Number(n || 0).toLocaleString('uz-UZ') + " so'm";
+    }
+
+    function normPhone(p) {
+      const clean = String(p || '').replace(/[^0-9+]/g, '');
+      if (!clean) return '';
+      if (clean.startsWith('+')) return clean;
+      if (clean.startsWith('998')) return '+' + clean;
+      return '+998' + clean;
+    }
+
+    function switchTab(tab) {
+      currentTab = tab;
+      document.querySelectorAll('.nav button').forEach(b => b.classList.remove('active'));
+      document.getElementById('tab-' + tab).classList.add('active');
+      document.getElementById('searchInput').style.display = (tab === 'deals' || tab === 'stores') ? 'block' : 'none';
+      if (tab === 'deals') loadDeals();
+      else if (tab === 'stores') loadStores();
+      else if (tab === 'bookings') loadMyBookings();
+      else if (tab === 'business') loadBusiness();
+    }
+
+    function renderCurrentTab() {
+      if (currentTab === 'deals') renderDeals();
+      else if (currentTab === 'stores') renderStores();
+    }
+
+    async function loadDeals() {
+      const box = document.getElementById('appContent');
+      box.innerHTML = '<div class="empty">Chegirmalar yuklanmoqda...</div>';
+      const { data, error } = await sb
+        .from('real_deals')
+        .select('id, store_id, product_name, title, original_price, discount_price, quantity_left, unit, expires_at, is_active, approval_status, stores(name, address, store_type, lat, lng)')
+        .eq('is_active', true)
+        .gt('quantity_left', 0)
+        .order('created_at', { ascending: false });
+
+      if (error) {
+        box.innerHTML = `<div class="empty">Yuklashda xato: ${esc(error.message)}</div>`;
+        return;
+      }
+      dealsCache = (data || []).filter(d => !d.approval_status || d.approval_status === 'published');
+      renderDeals();
+    }
+
+    function renderDeals() {
+      const box = document.getElementById('appContent');
+      const q = document.getElementById('searchInput').value.trim().toLowerCase();
+      const items = dealsCache.filter(d => {
+        const name = (d.product_name || d.title || '').toLowerCase();
+        const store = (d.stores?.name || '').toLowerCase();
+        return !q || name.includes(q) || store.includes(q);
+      });
+
+      if (!items.length) {
+        box.innerHTML = '<div class="empty">Hozircha faol chegirmalar topilmadi.</div>';
+        return;
+      }
+
+      box.innerHTML = items.map(d => {
+        const name = d.product_name || d.title || 'Mahsulot';
+        const storeName = d.stores?.name || "Mahalla do'koni";
+        const orig = Number(d.original_price || 0);
+        const disc = Number(d.discount_price || 0);
+        const pct = orig > 0 ? Math.round(((orig - disc) / orig) * 100) : 0;
+        const unit = d.unit || 'dona';
+        return `
+          <div class="card">
+            <div class="badges">
+              ${pct > 0 ? `<span class="badge badge-red">-${pct}%</span>` : ''}
+              <span class="badge badge-green">${d.quantity_left} ${esc(unit)} qoldi</span>
+            </div>
+            <div class="title">${esc(name)}</div>
+            <div class="sub">🏪 ${esc(storeName)}</div>
+            <div class="price-row">
+              <div>
+                <span class="price-new">${fmtUzs(disc)}</span>
+                ${orig > disc ? `<span class="price-old">${fmtUzs(orig)}</span>` : ''}
+              </div>
+              <button class="btn btn-dark" onclick="openBooking('${d.id}')">Band qilish</button>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function openBooking(dealId) {
+      activeDeal = dealsCache.find(d => d.id === dealId);
+      if (!activeDeal) return;
+      bookingQty = 1;
+      const savedPhone = localStorage.getItem('dt_buyer_phone') || '+998';
+      document.getElementById('buyerPhone').value = savedPhone;
+      document.getElementById('bookingErr').textContent = '';
+      updateBookingSheet();
+      document.getElementById('bookingModal').classList.add('open');
+      tg?.HapticFeedback?.impactOccurred('light');
+    }
+
+    function changeQty(delta) {
+      if (!activeDeal) return;
+      bookingQty = Math.max(1, Math.min(activeDeal.quantity_left, bookingQty + delta));
+      updateBookingSheet();
+    }
+
+    function updateBookingSheet() {
+      const name = activeDeal.product_name || activeDeal.title || 'Mahsulot';
+      const storeName = activeDeal.stores?.name || "Do'kon";
+      const total = Number(activeDeal.discount_price || 0) * bookingQty;
+      const saved = Math.max(0, (Number(activeDeal.original_price || 0) - Number(activeDeal.discount_price || 0)) * bookingQty);
+      document.getElementById('bookingSummary').innerHTML = `
+        <div class="title">${esc(name)}</div>
+        <div class="sub" style="margin:0;">🏪 ${esc(storeName)} · ${fmtUzs(activeDeal.discount_price)}</div>
+      `;
+      document.getElementById('qtyVal').textContent = bookingQty;
+      document.getElementById('qtyMax').textContent = `Mavjud: ${activeDeal.quantity_left} ${activeDeal.unit || 'dona'}`;
+      document.getElementById('bookingTotal').innerHTML = `Jami: ${fmtUzs(total)} ${saved > 0 ? `<span class="badge badge-green">Tejash: ${fmtUzs(saved)}</span>` : ''}`;
+    }
+
+    async function submitReservation() {
+      if (!activeDeal) return;
+      const phone = normPhone(document.getElementById('buyerPhone').value);
+      const errEl = document.getElementById('bookingErr');
+      const btn = document.getElementById('confirmBookBtn');
+      if (phone.length < 12) {
+        errEl.textContent = "To'liq telefon raqamingizni kiriting (+998XXXXXXXXX).";
+        return;
+      }
+      errEl.textContent = '';
+      btn.disabled = true;
+      btn.textContent = 'Band qilinmoqda...';
+
+      const { data, error } = await sb.rpc('reserve_deal_atomic', {
+        p_deal_id: activeDeal.id,
+        p_buyer_phone: phone,
+        p_quantity: bookingQty
+      });
+
+      btn.disabled = false;
+      btn.textContent = 'Band qilish';
+
+      if (error) {
+        errEl.textContent = error.message;
+        tg?.HapticFeedback?.notificationOccurred('error');
+        return;
+      }
+
+      localStorage.setItem('dt_buyer_phone', phone);
+      closeModal('bookingModal');
+      document.getElementById('resCodeText').textContent = data?.reservation_code || 'DT-OK';
+      document.getElementById('resMetaText').textContent = `${activeDeal.product_name || activeDeal.title} × ${bookingQty} · ${fmtUzs(data?.total_price_uzs)}`;
+      document.getElementById('codeModal').classList.add('open');
+      tg?.HapticFeedback?.notificationOccurred('success');
+      loadDeals();
+    }
+
+    function closeModal(id) {
+      document.getElementById(id).classList.remove('open');
+    }
+
+    async function loadStores() {
+      const box = document.getElementById('appContent');
+      box.innerHTML = '<div class="empty">Do\'konlar yuklanmoqda...</div>';
+      const { data, error } = await sb
+        .from('stores')
+        .select('id, name, store_type, address, landmark_note, lat, lng, entrance_lat, entrance_lng, quality_rating, is_partner')
+        .eq('status', 'approved')
+        .order('name');
+      if (error) {
+        box.innerHTML = `<div class="empty">Xato: ${esc(error.message)}</div>`;
+        return;
+      }
+      storesCache = data || [];
+      renderStores();
+    }
+
+    function renderStores() {
+      const box = document.getElementById('appContent');
+      const q = document.getElementById('searchInput').value.trim().toLowerCase();
+      const items = storesCache.filter(s => !q || (s.name || '').toLowerCase().includes(q) || (s.landmark_note || '').toLowerCase().includes(q));
+      if (!items.length) {
+        box.innerHTML = '<div class="empty">Do\'kon topilmadi.</div>';
+        return;
+      }
+      box.innerHTML = items.map(s => {
+        const lat = s.entrance_lat ?? s.lat;
+        const lng = s.entrance_lng ?? s.lng;
+        const mapUrl = (lat && lng) ? `https://maps.google.com/?q=${lat},${lng}` : null;
+        return `
+          <div class="card">
+            <div class="badges">
+              <span class="badge badge-gray">${esc(s.store_type || "Do'kon")}</span>
+              ${s.is_partner ? '<span class="badge badge-green">Hamkor ✓</span>' : ''}
+              ${s.quality_rating ? `<span class="badge badge-gray">★ ${Number(s.quality_rating).toFixed(1)}</span>` : ''}
+            </div>
+            <div class="title">${esc(s.name)}</div>
+            <div class="sub">${esc(s.landmark_note || s.address || "Tasdiqlangan mahalla do'koni")}</div>
+            ${mapUrl ? `<a class="btn btn-outline" style="display:inline-block;text-decoration:none;font-size:13px;" href="${mapUrl}" target="_blank">Xaritada ochish</a>` : ''}
+          </div>
+        `;
+      }).join('');
+    }
+
+    async function loadMyBookings() {
+      const box = document.getElementById('appContent');
+      const savedPhone = localStorage.getItem('dt_buyer_phone') || '';
+      box.innerHTML = `
+        <div class="card">
+          <div class="field" style="margin-bottom:8px;">
+            <label>Bandlovlaringizni ko'rish uchun telefon raqamingiz</label>
+            <input id="lookupPhone" type="tel" value="${esc(savedPhone)}" placeholder="+998901234567" />
+          </div>
+          <button class="btn btn-dark" style="width:100%;" onclick="fetchBookingsByPhone()">Ko'rsatish</button>
+        </div>
+        <div id="bookingsList"></div>
+      `;
+      if (savedPhone.length >= 12) fetchBookingsByPhone();
+    }
+
+    async function fetchBookingsByPhone() {
+      const phone = normPhone(document.getElementById('lookupPhone').value);
+      const listEl = document.getElementById('bookingsList');
+      if (phone.length < 12) {
+        listEl.innerHTML = '<div class="empty">Telefon raqamingizni to\'liq kiriting.</div>';
+        return;
+      }
+      localStorage.setItem('dt_buyer_phone', phone);
+      listEl.innerHTML = '<div class="empty">Yuklanmoqda...</div>';
+      const { data, error } = await sb
+        .from('deal_reservations')
+        .select('id, dt_code, reservation_code, deal_title, store_name, quantity, total_price_uzs, status, created_at')
+        .eq('buyer_phone', phone)
+        .order('created_at', { ascending: false })
+        .limit(30);
+
+      if (error) {
+        listEl.innerHTML = `<div class="empty">Xato: ${esc(error.message)}</div>`;
+        return;
+      }
+      if (!data?.length) {
+        listEl.innerHTML = '<div class="empty">Bu raqam bo\'yicha bandlovlar topilmadi.</div>';
+        return;
+      }
+      listEl.innerHTML = data.map(r => {
+        const code = r.dt_code || r.reservation_code || 'DT';
+        const statusText = r.status === 'completed' ? 'Topshirildi ✓' : (r.status === 'cancelled' ? 'Bekor qilindi' : 'Kutilmoqda');
+        const badgeCls = r.status === 'completed' ? 'badge-green' : 'badge-gray';
+        return `
+          <div class="card">
+            <div class="price-row" style="margin-bottom:6px;">
+              <span class="badge badge-red" style="background:#111827;">${esc(code)}</span>
+              <span class="badge ${badgeCls}">${statusText}</span>
+            </div>
+            <div class="title">${esc(r.deal_title || 'Chegirma')} × ${r.quantity || 1}</div>
+            <div class="sub" style="margin:0;">🏪 ${esc(r.store_name || "Do'kon")} · ${fmtUzs(r.total_price_uzs)}</div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    async function loadBusiness() {
+      const box = document.getElementById('appContent');
+      const { data: { session } } = await sb.auth.getSession();
+      if (!session?.user) {
+        box.innerHTML = `
+          <div class="card">
+            <div class="title" style="margin-bottom:10px;">Biznes kabinet (Ega / Admin)</div>
+            <div class="field"><label>Email</label><input id="bizEmail" type="email" placeholder="email@example.com" /></div>
+            <div class="field"><label>Parol</label><input id="bizPass" type="password" placeholder="••••••••" /></div>
+            <div id="bizErr" class="err"></div>
+            <button class="btn btn-accent" onclick="bizLogin()">Kirish</button>
+          </div>
+        `;
+        return;
+      }
+
+      box.innerHTML = '<div class="empty">Biznes kabinet yuklanmoqda...</div>';
+      const { data: members } = await sb
+        .from('store_members')
+        .select('store_id, role, can_manage_reservations, stores(name)')
+        .eq('user_id', session.user.id)
+        .eq('is_active', true)
+        .limit(1);
+
+      const m = members?.[0];
+      if (!m) {
+        box.innerHTML = `
+          <div class="card">
+            <div class="title">Tasdiqlangan do'kon topilmadi</div>
+            <div class="sub">Siz hali hech qaysi do'konga Ega yoki Admin sifatida biriktirilmagansiz.</div>
+            <button class="btn btn-outline" onclick="bizLogout()">Chiqish</button>
+          </div>
+        `;
+        return;
+      }
+
+      const { data: resList } = await sb
+        .from('deal_reservations')
+        .select('id, dt_code, reservation_code, deal_title, buyer_phone, quantity, total_price_uzs, status')
+        .eq('store_id', m.store_id)
+        .eq('status', 'pending')
+        .order('created_at', { ascending: false });
+
+      const headerCard = `
+        <div class="card">
+          <div class="price-row">
+            <div>
+              <div class="title">🏪 ${esc(m.stores?.name || "Do'konim")}</div>
+              <div class="sub" style="margin:0;">Rol: ${m.role === 'owner' ? 'Do\'kon egasi' : 'Admin'}</div>
+            </div>
+            <button class="btn btn-outline" onclick="bizLogout()">Chiqish</button>
+          </div>
+        </div>
+      `;
+
+      if (!resList?.length) {
+        box.innerHTML = headerCard + '<div class="empty">Hozircha kutilayotgan bandlovlar yo\'q.</div>';
+        return;
+      }
+
+      box.innerHTML = headerCard + resList.map(r => `
+        <div class="card">
+          <div class="price-row">
+            <span class="badge badge-red" style="background:#111827;">${esc(r.dt_code || r.reservation_code)}</span>
+            <strong>${fmtUzs(r.total_price_uzs)}</strong>
+          </div>
+          <div class="title" style="margin-top:6px;">${esc(r.deal_title || 'Mahsulot')} × ${r.quantity || 1}</div>
+          <div class="sub" style="margin:0;">📞 ${esc(r.buyer_phone)}</div>
+          ${(m.role === 'owner' || m.can_manage_reservations) ? `
+            <div class="row-actions">
+              <button class="btn btn-green" onclick="setResStatus('${r.id}','completed')">Topshirildi ✓</button>
+              <button class="btn btn-outline" onclick="setResStatus('${r.id}','cancelled')">Bekor qilish</button>
+            </div>
+          ` : ''}
+        </div>
+      `).join('');
+    }
+
+    async function bizLogin() {
+      const email = document.getElementById('bizEmail').value.trim();
+      const password = document.getElementById('bizPass').value;
+      const errEl = document.getElementById('bizErr');
+      const { error } = await sb.auth.signInWithPassword({ email, password });
+      if (error) {
+        errEl.textContent = 'Kirish xatosi: ' + error.message;
+        return;
+      }
+      loadBusiness();
+    }
+
+    async function bizLogout() {
+      await sb.auth.signOut();
+      loadBusiness();
+    }
+
+    async function setResStatus(id, status) {
+      const { error } = await sb.from('deal_reservations').update({ status }).eq('id', id);
+      if (error) alert('Xato: ' + error.message);
+      else loadBusiness();
+    }
+
+    loadDeals();
+  </script>
+</body>
+</html>
